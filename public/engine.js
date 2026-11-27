@@ -6,6 +6,30 @@ export const TOTAL_ENTRIES = 1976;
 export const MODES = ['mc', 'short', 'writing', 'mixed'];
 export const MODE_LABEL = { mc: 'Multiple choice', short: 'Short answer', writing: 'Writing', mixed: 'Mixed' };
 
+// Meaning languages. English and Bengali come with every entry; the others are optional per-entry fields e.m[code].
+export const LANGS = [
+  { code: 'en', name: 'English', native: 'English' },
+  { code: 'bn', name: 'Bengali', native: 'বাংলা' },
+  { code: 'hi', name: 'Hindi', native: 'हिन्दी' },
+  { code: 'ur', name: 'Urdu', native: 'اردو', rtl: true },
+  { code: 'ar', name: 'Arabic', native: 'العربية', rtl: true },
+  { code: 'zh', name: 'Chinese', native: '中文' },
+  { code: 'tr', name: 'Turkish', native: 'Türkçe' },
+  { code: 'es', name: 'Spanish', native: 'Español' },
+];
+export const LANG_CODES = LANGS.map((l) => l.code);
+export const isRtl = (code) => !!(LANGS.find((l) => l.code === code) || {}).rtl;
+
+export function meaning(e, lang) {
+  if (lang === 'en') return e.en;
+  if (lang === 'bn') return e.bn;
+  return (e.m && e.m[lang]) || e.en;
+}
+
+export function availableLangs(vocab) {
+  return LANGS.filter((l) => l.code === 'en' || l.code === 'bn' || vocab.some((e) => e.m && e.m[l.code]));
+}
+
 // ---------------------------------------------------------------- utilities
 export function rng(seed) {
   let s = seed >>> 0;
@@ -190,8 +214,9 @@ function senseWords(e) {
   return new Set(e.en.toLowerCase().replace(/\(.*?\)/g, ' ').split(/[^a-z']+/).filter((w) => w.length > 2 && !STOP.has(w)));
 }
 
-function conflicts(a, b) {
+function conflicts(a, b, lang = 'bn') {
   if (a.id === b.id) return true;
+  if (lang !== 'en' && lang !== 'bn' && meaning(a, lang).trim().toLowerCase() === meaning(b, lang).trim().toLowerCase()) return true;
   if (normGerman(headword(a)).toLowerCase() === normGerman(headword(b)).toLowerCase()) return true;
   if (a.spoken.toLowerCase() === b.spoken.toLowerCase()) return true;
   if (a.noun && b.noun && a.noun.toLowerCase() === b.noun.toLowerCase()) return true;
@@ -204,20 +229,20 @@ function conflicts(a, b) {
   return false;
 }
 
-function pickDistractors(e, vocab, rnd, n = 3, filter = () => true) {
+function pickDistractors(e, vocab, rnd, lang = 'bn', n = 3, filter = () => true) {
   const same = vocab.filter((x) => x.kind === e.kind && Math.abs(x.id - e.id) <= 250 && filter(x));
   const pool = shuffle(same.length >= 12 ? same : vocab.filter(filter), rnd);
   const chosen = [];
   for (const c of pool) {
     if (chosen.length >= n) break;
-    if (conflicts(e, c)) continue;
-    if (chosen.some((d) => conflicts(d, c))) continue;
+    if (conflicts(e, c, lang)) continue;
+    if (chosen.some((d) => conflicts(d, c, lang))) continue;
     chosen.push(c);
   }
   if (chosen.length < n) {
     for (const c of shuffle(vocab, rnd)) {
       if (chosen.length >= n) break;
-      if (conflicts(e, c) || chosen.some((d) => conflicts(d, c))) continue;
+      if (conflicts(e, c, lang) || chosen.some((d) => conflicts(d, c, lang))) continue;
       chosen.push(c);
     }
   }
@@ -235,46 +260,48 @@ export function articleEligible(e) {
   return e.kind === 'noun' && ['der', 'die', 'das'].includes(e.article) && !e.number;
 }
 
-function mcQuestion(e, vocab, rnd) {
-  const kinds = ['meaning-en', 'meaning-bn', 'german'];
+function mcQuestion(e, vocab, rnd, lang) {
+  const kinds = lang === 'en' ? ['meaning-en', 'meaning-en', 'german'] : ['meaning-en', 'meaning-native', 'german'];
   if (articleEligible(e)) kinds.push('article', 'article');
   const kind = kinds[Math.floor(rnd() * kinds.length)];
-  const base = { entryId: e.id, format: 'mc', kind };
+  const base = { entryId: e.id, format: 'mc', kind, lang };
+  const native = meaning(e, lang);
   if (kind === 'article') {
     const options = ['der', 'die', 'das', 'no article'];
-    return { ...base, prompt: `Which article does “${e.noun}” take? (singular, nominative)`, cueBn: e.bn, cueEn: e.en,
+    return { ...base, prompt: `Which article does “${e.noun}” take? (singular, nominative)`, cueNative: native, cueEn: e.en,
       options, correctIndex: options.indexOf(e.article), answerText: headword(e), hidesGerman: true };
   }
-  const ds = pickDistractors(e, vocab, rnd);
+  const ds = pickDistractors(e, vocab, rnd, lang);
   const all = shuffle([e, ...ds], rnd);
   if (kind === 'german') {
-    return { ...base, prompt: 'Choose the German word or phrase for this meaning.', cueBn: e.bn, cueEn: e.en,
+    return { ...base, prompt: 'Choose the German word or phrase for this meaning.', cueNative: native, cueEn: e.en,
       cueCtx: leaks(e.ctx, e) ? '' : e.ctx, options: all.map((x) => headword(x)), correctIndex: all.indexOf(e), answerText: headword(e), hidesGerman: true };
   }
-  const lang = kind === 'meaning-bn' ? 'bn' : 'en';
-  return { ...base, prompt: lang === 'bn' ? 'Choose the Bengali meaning (বাংলা অর্থ).' : 'Choose the English meaning.',
-    cueDe: headword(e), cueExample: e.ex, options: all.map((x) => x[lang]), optionLang: lang, correctIndex: all.indexOf(e),
-    answerText: e[lang], hidesGerman: false };
+  const optLang = kind === 'meaning-native' ? lang : 'en';
+  return { ...base, prompt: optLang === 'en' ? 'Choose the English meaning.' : 'Choose the meaning.',
+    cueDe: headword(e), cueExample: e.ex, options: all.map((x) => meaning(x, optLang)), optionLang: optLang, correctIndex: all.indexOf(e),
+    answerText: meaning(e, optLang), hidesGerman: false };
 }
 
-function shortQuestion(e, rnd) {
+function shortQuestion(e, rnd, lang) {
   const toGerman = rnd() < 0.67;
   if (toGerman) {
     const req = articleRequired(e);
-    return { entryId: e.id, format: 'short', kind: 'type-german', prompt: 'Type the German word or phrase.' +
+    return { entryId: e.id, format: 'short', kind: 'type-german', lang, prompt: 'Type the German word or phrase.' +
         (req ? ' Include the article (der, die or das).' : ' No article is needed.'),
-      cueBn: e.bn, cueEn: e.en, cueCtx: leaks(e.ctx, e) ? '' : e.ctx, articleRequired: req, answerText: acceptedGerman(e)[0], hidesGerman: true };
+      cueNative: meaning(e, lang), cueEn: e.en, cueCtx: leaks(e.ctx, e) ? '' : e.ctx, articleRequired: req, answerText: acceptedGerman(e)[0], hidesGerman: true };
   }
-  return { entryId: e.id, format: 'short', kind: 'type-meaning', prompt: 'Type the English meaning.', cueDe: headword(e), cueExample: e.ex,
+  return { entryId: e.id, format: 'short', kind: 'type-meaning', lang, prompt: 'Type the English meaning.', cueDe: headword(e), cueExample: e.ex,
     answerText: e.en, hidesGerman: false };
 }
 
-function writingQuestion(e) {
-  return { entryId: e.id, format: 'writing', kind: 'write', prompt: `Write a short German sentence using “${headword(e).replace(/\n.*/, '')}”.`,
-    cueBn: e.bn, cueEn: e.en, cueCtx: e.ctx, answerText: e.ex, hidesGerman: false };
+function writingQuestion(e, lang) {
+  return { entryId: e.id, format: 'writing', kind: 'write', lang, prompt: `Write a short German sentence using “${headword(e)}”.`,
+    cueNative: meaning(e, lang), cueEn: e.en, cueCtx: e.ctx, answerText: e.ex, hidesGerman: false };
 }
 
-export function buildTest(vocab, from, to, mode, seed) {
+export function buildTest(vocab, from, to, mode, seed, lang = 'bn') {
+  if (!LANG_CODES.includes(lang)) lang = 'en';
   const rnd = rng(seed);
   const entries = vocab.filter((x) => x.id >= from && x.id <= to);
   let formats;
@@ -287,7 +314,7 @@ export function buildTest(vocab, from, to, mode, seed) {
   }
   return entries.map((e, i) => {
     const f = formats[i];
-    const q = f === 'mc' ? mcQuestion(e, vocab, rnd) : f === 'short' ? shortQuestion(e, rnd) : writingQuestion(e);
+    const q = f === 'mc' ? mcQuestion(e, vocab, rnd, lang) : f === 'short' ? shortQuestion(e, rnd, lang) : writingQuestion(e, lang);
     return { index: i, ...q };
   });
 }

@@ -1,9 +1,10 @@
-# Netzwerk A1 Practice · German · বাংলা · English
+# Netzwerk A1 · German vocabulary trainer
 
-A vocabulary trainer for the 1,976 entries of the *Netzwerk neu A1* glossary, built for Bengali-speaking learners.
-Each entry has its article and plural, an English-spelling pronunciation, the meaning in Bangladeshi Bengali and English,
-a usage note, a German example sentence and audio. Learners sign in with Google, take tests on any number range,
-reveal answers one question at a time, and keep their scores and progress across devices.
+A vocabulary trainer for the 1,976 entries of the *Netzwerk neu A1* glossary, with meanings in eight languages:
+English, বাংলা, हिन्दी, اردو, العربية, 中文, Türkçe and Español.
+Each entry has its article and plural, an English-spelling pronunciation, the meaning, a usage note, a German example
+sentence and audio. Learners sign in with Google, flip through cards, take tests on any number range, keep a daily goal
+and streak, download chapter PDFs, and keep their scores and progress across devices.
 
 **Live site:** <https://netzwerk-a1-practice.vercel.app> (sign in with Google)
 
@@ -11,8 +12,14 @@ reveal answers one question at a time, and keep their scores and progress across
 
 ## Features
 
-- **Study cards** for every numbered entry (#0001–#1976): German with article and plural, pronunciation, বাংলা অর্থ, English meaning, usage note, example sentence and 🔊 audio.
+- **Meaning language picker:** English, Bengali, Hindi, Urdu, Arabic (right-to-left), Chinese, Turkish or Spanish. Cards, cues and answer options use the chosen language, with English one line below. The choice is remembered on the device and in the account.
+- **Theme that follows the device** (light or dark), with a manual Light/Dark override.
+- **Home:** daily goal ring and 7-day chart, streak, XP and level, next words to practise, word of the day and a colour-coded map of the 12 chapters.
+- **Learn:** flip cards (Space to flip, arrow keys or swipe to move, L to listen) and a searchable list, per chapter. Articles are colour-coded (der blue, die red, das green, plural purple).
+- **Library:** printable chapter PDFs (and optionally the Excel workbook), stored in the private database and uploaded by the owner from the Library page.
+- **Study cards** for every numbered entry (#0001–#1976): German with article and plural, pronunciation, meaning, usage note, example sentence and 🔊 audio.
 - **Tests by range:** *From … To …*, *Starting word … Number of words …*, or blocks of 30 (the last block is 1951–1976, 26 words). The range and question count are shown before you start, and invalid input is explained.
+- **Instant feedback** after each answer, with keyboard shortcuts (1–4, Enter, ← →), umlaut buttons for typing, and a short celebration when the daily goal is reached.
 - **Four formats:**
   - **Multiple choice:** meaning, German expression or article, with four distinct options and exactly one correct.
   - **Short answer:** article feedback; contrasts such as *sie/Sie* and *schon/schön* are preserved.
@@ -22,13 +29,13 @@ reveal answers one question at a time, and keep their scores and progress across
 - **Results:** points earned / objective questions, the percentage, and a separate self-assessed writing subtotal. A numbered question review keeps its own reveals. **Retry this test** uses identical prompts; **Continue with the next words** moves on.
 - **Progress dashboard:** tests completed, entries practised / 1,976, entries learned / 1,976, chapter progress, dated scores and the next range to practise. *Learned* means two correct unaided answers on two different completed tests.
 - **Google sign-in** with server-side ID-token verification, HttpOnly session cookies, and per-user ownership checks on every query. Autosave and **Resume** after a refresh or a new sign-in.
-- Works on phones and desktops, in light and dark mode.
+- Works on phones (bottom tab bar) and desktops, respects reduced-motion settings.
 
 ## How it works
 
 | Part | Technology |
 |---|---|
-| Frontend | Plain HTML/CSS/JavaScript single-page app in `public/` (no build step) |
+| Frontend | Plain HTML/CSS/JavaScript single-page app in `public/` (no build step); Inter and Space Grotesk from Google Fonts |
 | Test rules | `public/engine.js`, a shared ES module used by the browser **and** the server, so the score you see is the score that is saved |
 | Backend | Express (`server/server.js`), deployed on Vercel as one serverless function (`api/index.js`) |
 | Database | PostgreSQL in production (Neon via the Vercel Marketplace); Node's built-in SQLite locally (`server/store.js`) |
@@ -39,9 +46,9 @@ reveal answers one question at a time, and keep their scores and progress across
 
 ```
 api/index.js                 Vercel entry point (wraps the Express app)
-server/server.js             routes: auth, vocabulary, attempts, dashboard, owner upload
+server/server.js             routes: auth, settings, vocabulary, library, attempts, dashboard, owner uploads
 server/store.js              SQLite and PostgreSQL storage (same interface)
-public/                      index.html, app.js, engine.js, styles.css
+public/                      index.html, app.js, engine.js (shared test rules + languages), styles.css, boot.js, privacy.html
 test/journey.test.js         API and rule tests (run against SQLite and an in-memory Postgres)
 data/README.md               where the private vocabulary dataset goes
 scripts/build-dataset/       Python pipeline: glossary PDF → dataset, Excel workbook, printable PDF
@@ -69,14 +76,15 @@ Open <http://localhost:3000>. Without `DATABASE_URL` the app stores data in `dat
 npm test
 ```
 
-16 tests cover:
+20 tests cover:
 - the full learner journey on both storage back ends (1–30 at 24/30 = 80% → retry 30/30 → 24 learned → 31–60 → 60 practised)
 - one-word and final partial ranges, and invalid input
 - every format, with multiple-choice checks over all 1,976 entries
 - individual reveals, the permanent assisted flag, and resume
 - signing in again on another device, and isolation between learners
 - CSRF protection and Google token rejection
-- the owner-only dataset upload
+- the owner-only dataset upload and library uploads
+- per-user settings, the meaning language on questions, and four distinct options in every language
 
 The tests need `data/vocab.json`; without it they are skipped.
 
@@ -88,7 +96,7 @@ The tests need `data/vocab.json`; without it they are skipped.
    - Configure the OAuth consent screen (External; scopes `openid`, `email`, `profile`).
    - Create an OAuth client ID of type **Web application**, with **Authorized JavaScript origins** `https://<your-project>.vercel.app` (plus `http://localhost:3000` and `http://localhost` for local use). No redirect URI or client secret is needed.
 4. **Environment variables** (Settings → Environment Variables): `GOOGLE_CLIENT_ID`, `ADMIN_EMAILS` (your Google address), and optionally `ALLOWED_EMAILS`.
-5. **Redeploy**, sign in with the owner account, open **Owner** and upload `vocab.json`.
+5. **Redeploy**, sign in with the owner account, open **Owner tools** (avatar → Settings) and upload `vocab.json`, then open **Library** and upload the chapter PDFs (each under 3.3 MB; add `meta.json` in the same selection for titles and page counts).
 
 ## Environment variables
 
@@ -109,4 +117,4 @@ The same numbered dataset also produces an Excel workbook (seven study columns p
 
 ## Credits
 
-Vocabulary source: *Netzwerk neu A1* Glossar Deutsch–Englisch, © Ernst Klett Sprachen GmbH, Stuttgart 2020. The Bengali meanings, pronunciation guides, usage notes and most example sentences were written with AI assistance and checked automatically and by hand; they have not been reviewed by a native-speaker teacher.
+Vocabulary source: *Netzwerk neu A1* Glossar Deutsch–Englisch, © Ernst Klett Sprachen GmbH, Stuttgart 2020. The meanings in Bengali, Hindi, Urdu, Arabic, Chinese, Turkish and Spanish, the pronunciation guides, usage notes and most example sentences were written with AI assistance and checked automatically; they have not been reviewed by native-speaker teachers.

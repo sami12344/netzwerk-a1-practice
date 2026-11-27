@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { newDb } from 'pg-mem';
 import { createApp } from '../server/server.js';
 import { openSqliteStore, openPgStore } from '../server/store.js';
-import { buildTest, resolveRange, blocks, nextRange, acceptedGerman, checkGerman, checkEnglish, evaluate } from '../public/engine.js';
+import { buildTest, resolveRange, blocks, nextRange, acceptedGerman, checkGerman, checkEnglish, evaluate, LANG_CODES } from '../public/engine.js';
 
 const DATA = new URL('../data/vocab.json', import.meta.url);
 const HAS_DATA = fs.existsSync(DATA);
@@ -267,6 +267,16 @@ test('multiple choice over all 1,976 entries: four distinct options, exactly one
   assert.deepEqual([count('mc'), count('short'), count('writing')], [10, 10, 10]);
 });
 
+test('multiple choice in every meaning language the dataset has: distinct options, one correct', { skip: SKIP }, () => {
+  for (const lang of LANG_CODES.filter((c) => c === 'en' || c === 'bn' || vocab.some((e) => e.m && e.m[c]))) {
+    const qs = buildTest(vocab, 1, vocab.length, 'mc', 77, lang);
+    for (const q of qs) {
+      assert.equal(new Set(q.options.map((o) => String(o).trim().toLowerCase())).size, 4, `${lang} distinct options #${q.entryId}`);
+      assert.equal(q.options.filter((_, i) => evaluate(q, byId.get(q.entryId), i).correct).length, 1, `${lang} one correct #${q.entryId}`);
+    }
+  }
+});
+
 test('real Google verifier rejects a malformed token; production disables test sign-in', async () => {
   const app = await createApp({ vocabFile: null, env: { DATABASE_PATH: ':memory:', NODE_ENV: 'production', SESSION_SECRET: 's'.repeat(40), GOOGLE_CLIENT_ID: 'x.apps.googleusercontent.com', ALLOW_DEV_LOGIN: '1' } });
   const srv = await new Promise((res) => { const s = app.listen(0, () => res(s)); });
@@ -300,5 +310,69 @@ test('missing dataset: 503 until the owner uploads it; only ADMIN_EMAILS may upl
     assert.equal((await learner.call('GET', '/api/vocab')).data.length, 1976);
     const a = await learner.call('POST', '/api/attempts', { range: { from: 1951, to: 1976 }, mode: 'mc' });
     assert.equal(a.status, 201); assert.equal(a.data.questions.length, 26);
+  } finally { srv.close(); }
+});
+
+test('settings: meaning language, theme and goal are saved per user and validated', { skip: SKIP }, async () => {
+  const { srv, url } = await startServer({ store: await openSqliteStore(':memory:') });
+  try {
+    const a = client(url); await a.call('POST', '/api/auth/dev-login', { name: 'prefs-a' });
+    const b = client(url); await b.call('POST', '/api/auth/dev-login', { name: 'prefs-b' });
+    assert.deepEqual((await a.call('GET', '/api/prefs')).data, {});
+    const saved = await a.call('PUT', '/api/prefs', { lang: 'hi', theme: 'dark', goal: 30, evil: '<script>' });
+    assert.deepEqual(saved.data, { lang: 'hi', theme: 'dark', goal: 30 });
+    const bad = await a.call('PUT', '/api/prefs', { lang: 'xx', theme: 'neon', goal: 7 });
+    assert.deepEqual(bad.data, { lang: 'hi', theme: 'dark', goal: 30 }, 'invalid values are ignored');
+    assert.deepEqual((await b.call('GET', '/api/prefs')).data, {}, 'other learner unaffected');
+    const relog = client(url); await relog.call('POST', '/api/auth/dev-login', { name: 'prefs-a' });
+    assert.equal((await relog.call('GET', '/api/prefs')).data.lang, 'hi', 'follows the account to another device');
+  } finally { srv.close(); }
+});
+
+test('meaning language: questions carry the chosen language and fall back to English', { skip: SKIP }, async () => {
+  const qsBn = buildTest(vocab, 1, 60, 'mixed', 3, 'bn');
+  const g = qsBn.find((q) => q.kind === 'german');
+  assert.equal(g.cueNative, byId.get(g.entryId).bn);
+  const nat = buildTest(vocab, 1, 300, 'mc', 4, 'bn').find((q) => q.kind === 'meaning-native');
+  assert.ok(nat && nat.options.includes(byId.get(nat.entryId).bn) && nat.optionLang === 'bn');
+  const en = buildTest(vocab, 1, 300, 'mc', 4, 'en');
+  assert.equal(en.filter((q) => q.kind === 'meaning-native').length, 0, 'no duplicate English-only kind');
+  const fake = vocab.map((e) => ({ ...e, m: { hi: 'HI-' + e.id } }));
+  const hi = buildTest(fake, 1, 300, 'mc', 4, 'hi').find((q) => q.kind === 'meaning-native');
+  assert.ok(hi.options.every((o) => o.startsWith('HI-')), 'options in the chosen language');
+  const bare = vocab.map(({ m, ...e }) => e);
+  const missing = buildTest(bare, 1, 30, 'writing', 4, 'hi');
+  assert.equal(missing[0].cueNative, vocab[0].en, 'falls back to English when a language is missing');
+  const { srv, url } = await startServer({ store: await openSqliteStore(':memory:') });
+  try {
+    const c = client(url); await c.call('POST', '/api/auth/dev-login', { name: 'langer' });
+    const at = await c.call('POST', '/api/attempts', { range: { from: 1, to: 10 }, mode: 'writing', lang: 'bn' });
+    assert.equal(at.data.questions[0].lang, 'bn'); assert.equal(at.data.questions[0].cueNative, vocab[0].bn);
+    const xx = await c.call('POST', '/api/attempts', { range: { from: 1, to: 2 }, mode: 'writing', lang: 'klingon' });
+    assert.equal(xx.data.questions[0].lang, 'en', 'unknown language falls back to English');
+  } finally { srv.close(); }
+});
+
+test('library: owner uploads PDFs, learners list and download, others are refused', { skip: SKIP }, async () => {
+  const { srv, url } = await startServer({ store: await openSqliteStore(':memory:') });
+  try {
+    const pdf = Buffer.from('%PDF-1.4\n% tiny test file\n%%EOF\n');
+    const owner = client(url); await owner.call('POST', '/api/auth/google', { credential: 'owner-token' });
+    const learner = client(url); await learner.call('POST', '/api/auth/google', { credential: 'good-token' });
+    const body = { name: 'netzwerk-a1-kapitel-01.pdf', title: 'Kapitel 1', kind: 'chapter', meta: { chapter: 1, first: 1, last: 206 }, data: pdf.toString('base64') };
+    assert.equal((await learner.call('POST', '/api/admin/library', body)).status, 403);
+    assert.equal((await owner.call('POST', '/api/admin/library', { ...body, name: '../evil.pdf' })).status, 400);
+    assert.equal((await owner.call('POST', '/api/admin/library', { ...body, data: Buffer.from('not a pdf').toString('base64') })).status, 400);
+    const up = await owner.call('POST', '/api/admin/library', body);
+    assert.equal(up.status, 200); assert.equal(up.data.size, pdf.length);
+    const list = await learner.call('GET', '/api/library');
+    assert.equal(list.data.length, 1); assert.equal(list.data[0].meta.last, 206); assert.equal(list.data[0].data, undefined, 'list has no file bytes');
+    const anon = await fetch(url + '/api/library/netzwerk-a1-kapitel-01.pdf');
+    assert.equal(anon.status, 401, 'signed-out users cannot download');
+    const cookieHeader = await (async () => { const c = client(url); await c.call('POST', '/api/auth/google', { credential: 'good-token' }); return c.cookie; })();
+    const dl = await fetch(url + '/api/library/netzwerk-a1-kapitel-01.pdf', { headers: { Cookie: cookieHeader } });
+    assert.equal(dl.status, 200); assert.equal(dl.headers.get('content-type'), 'application/pdf');
+    assert.ok(Buffer.from(await dl.arrayBuffer()).equals(pdf), 'downloaded bytes are identical');
+    assert.equal((await owner.call('DELETE', '/api/admin/library/netzwerk-a1-kapitel-01.pdf')).data.deleted, 1);
   } finally { srv.close(); }
 });

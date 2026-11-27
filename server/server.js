@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OAuth2Client } from 'google-auth-library';
 import { openStore } from './store.js';
-import { buildTest, mergeState, score, progress, resolveRange, MODES } from '../public/engine.js';
+import { buildTest, mergeState, score, progress, resolveRange, MODES, LANG_CODES, availableLangs } from '../public/engine.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -76,7 +76,8 @@ export async function createApp(opts = {}) {
       "script-src 'self' https://accounts.google.com/gsi/client",
       "frame-src https://accounts.google.com/gsi/",
       "connect-src 'self' https://accounts.google.com/gsi/",
-      "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
+      "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style https://fonts.googleapis.com",
+      "font-src 'self' https://fonts.gstatic.com",
       "img-src 'self' data: https://*.googleusercontent.com",
       "media-src 'self' https://translate.google.com blob:",
       "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
@@ -130,7 +131,10 @@ export async function createApp(opts = {}) {
   const publicUser = (u) => ({ id: u.id, name: u.name, email: u.email, picture: u.picture, dev: u.google_sub.startsWith('dev:'), admin: isAdmin(u) });
 
   // ---------------------------------------------------------- auth routes
-  app.get('/api/config', wrap(async (req, res) => res.json({ googleClientId: GOOGLE_CLIENT_ID, devLogin: DEV_LOGIN, vocabLoaded: !!(await getVocab()) })));
+  app.get('/api/config', wrap(async (req, res) => {
+    const v = await getVocab();
+    res.json({ googleClientId: GOOGLE_CLIENT_ID, devLogin: DEV_LOGIN, vocabLoaded: !!v, langs: v ? availableLangs(v).map((l) => l.code) : [] });
+  }));
 
   app.post('/api/auth/google', wrap(async (req, res) => {
     if (!GOOGLE_CLIENT_ID && !opts.verifyGoogle) return res.status(500).json({ error: 'GOOGLE_CLIENT_ID is not configured on the server.' });
@@ -178,6 +182,61 @@ export async function createApp(opts = {}) {
     res.json({ ok: true, entries: req.body.length });
   }));
 
+  // ---------------------------------------------------------- per-user settings (meaning language, theme, daily goal)
+  const cleanPrefs = (p = {}) => ({
+    lang: LANG_CODES.includes(p.lang) ? p.lang : undefined,
+    theme: ['system', 'light', 'dark'].includes(p.theme) ? p.theme : undefined,
+    goal: [10, 20, 30, 50, 100].includes(Number(p.goal)) ? Number(p.goal) : undefined,
+  });
+  app.get('/api/prefs', requireUser, wrap(async (req, res) => {
+    const raw = await store.getPrefs(req.user.id);
+    res.json(raw ? JSON.parse(raw) : {});
+  }));
+  app.put('/api/prefs', requireUser, wrap(async (req, res) => {
+    const next = JSON.parse((await store.getPrefs(req.user.id)) || '{}');
+    for (const [k, v] of Object.entries(cleanPrefs(req.body))) if (v !== undefined) next[k] = v;
+    await store.putPrefs(req.user.id, JSON.stringify(next), now());
+    res.json(next);
+  }));
+
+  // ---------------------------------------------------------- library (study PDFs and workbook, kept in the private database)
+  const MIMES = { pdf: 'application/pdf', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+  const MAX_FILE = 3_300_000; // decoded bytes; keeps each request and response under Vercel's 4.5 MB body limit
+  const fileInfo = (f) => ({ name: f.name, title: f.title, kind: f.kind, mime: f.mime, size: Number(f.size), meta: JSON.parse(f.meta || '{}'), uploadedAt: f.uploaded_at });
+
+  app.get('/api/library', requireUser, wrap(async (req, res) => res.json((await store.listFiles()).map(fileInfo))));
+
+  app.get('/api/library/:name', requireUser, wrap(async (req, res) => {
+    const f = await store.getFile(String(req.params.name));
+    if (!f) return res.status(404).json({ error: 'File not found.' });
+    const buf = Buffer.from(f.data, 'base64');
+    res.setHeader('Content-Type', f.mime);
+    res.setHeader('Content-Length', buf.length);
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('Content-Disposition', `${req.query.inline ? 'inline' : 'attachment'}; filename="${f.name}"`);
+    res.end(buf);
+  }));
+
+  app.post('/api/admin/library', requireUser, wrap(async (req, res) => {
+    if (!isAdmin(req.user)) return res.status(403).json({ error: 'Only the site owner (ADMIN_EMAILS) can upload files.' });
+    const { name, title, kind, meta, data } = req.body || {};
+    const ext = String(name || '').split('.').pop();
+    if (!/^[a-z0-9][a-z0-9._-]{0,79}$/.test(String(name || '')) || !MIMES[ext]) return res.status(400).json({ error: 'File name must be lower-case letters, digits, dots or dashes, ending in .pdf or .xlsx.' });
+    if (typeof data !== 'string' || !/^[A-Za-z0-9+/=]+$/.test(data)) return res.status(400).json({ error: 'File data must be base64.' });
+    const buf = Buffer.from(data, 'base64');
+    if (!buf.length || buf.length > MAX_FILE) return res.status(400).json({ error: `Each file must be between 1 byte and ${(MAX_FILE / 1e6).toFixed(1)} MB.` });
+    const sig = buf.subarray(0, 4).toString('latin1');
+    if ((ext === 'pdf' && sig !== '%PDF') || (ext === 'xlsx' && sig !== 'PK\x03\x04')) return res.status(400).json({ error: 'The file contents do not match its type.' });
+    await store.putFile({ name, title: String(title || name).slice(0, 120), kind: String(kind || ext).slice(0, 20), mime: MIMES[ext], size: buf.length,
+      meta: JSON.stringify(meta && typeof meta === 'object' ? meta : {}), data, uploaded_at: now() });
+    res.json({ ok: true, name, size: buf.length });
+  }));
+
+  app.delete('/api/admin/library/:name', requireUser, wrap(async (req, res) => {
+    if (!isAdmin(req.user)) return res.status(403).json({ error: 'Only the site owner can delete files.' });
+    res.json({ deleted: await store.deleteFile(String(req.params.name)) });
+  }));
+
   // ---------------------------------------------------------- attempts
   const load = (row) => row && ({
     id: row.id, from: row.range_from, to: row.range_to, mode: row.mode, status: row.status, retryOf: row.retry_of,
@@ -190,7 +249,8 @@ export async function createApp(opts = {}) {
     if (!r.ok) return res.status(400).json({ error: r.error });
     const mode = String(req.body.mode || '');
     if (!MODES.includes(mode)) return res.status(400).json({ error: 'Choose a test format.' });
-    const questions = buildTest(vocab, r.from, r.to, mode, crypto.randomInt(1, 2 ** 31 - 1));
+    const lang = LANG_CODES.includes(req.body.lang) ? req.body.lang : 'en';
+    const questions = buildTest(vocab, r.from, r.to, mode, crypto.randomInt(1, 2 ** 31 - 1), lang);
     const id = crypto.randomUUID();
     const t = now();
     await store.insertAttempt({ id, user_id: req.user.id, range_from: r.from, range_to: r.to, mode, questions: JSON.stringify(questions), state: '{}',
@@ -259,7 +319,27 @@ export async function createApp(opts = {}) {
       objective: a.result.objective, writing: a.result.writing, questionCount: a.questions.length }));
     const inProgress = (await store.attempts(req.user.id, 'in_progress')).map((r) => ({ id: r.id, from: r.range_from, to: r.range_to, mode: r.mode, updatedAt: r.updated_at }));
     const next = p.firstNew ? { from: p.firstNew, to: Math.min(vocab.length, p.firstNew + 29) } : null;
+    // Daily activity (first answers per local day) and XP, across finished and unfinished tests.
+    const tz = Math.max(-840, Math.min(840, Math.round(Number(req.query.tz) || 0))); // minutes, as Date#getTimezoneOffset()
+    const days = {};
+    let xp = 0;
+    for (const r of await store.attempts(req.user.id)) {
+      const st = JSON.parse(r.state || '{}');
+      const qs = JSON.parse(r.questions);
+      for (const q of qs) {
+        const s = st[q.index];
+        if (!s || !s.first || !s.first.at) continue;
+        const t = Date.parse(s.first.at);
+        if (!Number.isFinite(t)) continue;
+        const day = new Date(t - tz * 60000).toISOString().slice(0, 10);
+        days[day] = (days[day] || 0) + 1;
+        xp += 2;
+        if (!s.assisted && (s.first.correct || (q.format === 'writing' && s.self && s.self.rated))) xp += 8;
+      }
+    }
+    const practisedIds = [...new Set(rows.flatMap((a) => a.result.questions.filter((q) => q.practised).map((q) => q.entryId)))];
     res.json({ testsCompleted: rows.length, practised: p.practised, learned: p.learned, total: p.total, chapters: p.chapters, history, inProgress, next,
+      days, xp, learnedIds: p.learnedIds, practisedIds,
       learnedRule: 'An entry is learned after two correct unaided answers on two different completed tests. Writing counts only when the sentence was committed before the answer was shown and self-checked 3/3.' });
   }));
 

@@ -17,6 +17,10 @@ CREATE TABLE IF NOT EXISTS attempts (
 CREATE INDEX IF NOT EXISTS attempts_user_status ON attempts(user_id, status, created_at);
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS files (
+  name TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL,
+  meta TEXT NOT NULL DEFAULT '{}', data TEXT NOT NULL, uploaded_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS prefs (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL, updated_at TEXT NOT NULL);
 `;
 
 const PG_SCHEMA = [
@@ -28,6 +32,9 @@ const PG_SCHEMA = [
   `CREATE INDEX IF NOT EXISTS attempts_user_status ON attempts(user_id, status, created_at)`,
   `CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id)`,
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS files (name TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL,
+     meta TEXT NOT NULL DEFAULT '{}', data TEXT NOT NULL, uploaded_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS prefs (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 ];
 
 const ATTEMPT_COLS = 'id, user_id, range_from, range_to, mode, questions, state, status, result, retry_of, created_at, updated_at, finished_at';
@@ -72,6 +79,16 @@ export async function openSqliteStore(file) {
       return Number(run("UPDATE attempts SET state = ?, result = ?, status = 'completed', finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'in_progress'",
         state, result, now, now, id, userId).changes);
     },
+    async listFiles() { return all('SELECT name, title, kind, mime, size, meta, uploaded_at FROM files ORDER BY name'); },
+    async getPrefs(userId) { const r = one('SELECT data FROM prefs WHERE user_id = ?', userId); return r ? r.data : null; },
+    async putPrefs(userId, data, now) { run('INSERT INTO prefs (user_id, data, updated_at) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at', userId, data, now); },
+    async getFile(name) { return one('SELECT * FROM files WHERE name = ?', name); },
+    async putFile(f) {
+      run(`INSERT INTO files (name, title, kind, mime, size, meta, data, uploaded_at) VALUES (?,?,?,?,?,?,?,?)
+           ON CONFLICT(name) DO UPDATE SET title = excluded.title, kind = excluded.kind, mime = excluded.mime, size = excluded.size,
+           meta = excluded.meta, data = excluded.data, uploaded_at = excluded.uploaded_at`, f.name, f.title, f.kind, f.mime, f.size, f.meta, f.data, f.uploaded_at);
+    },
+    async deleteFile(name) { return Number(run('DELETE FROM files WHERE name = ?', name).changes); },
     async deleteDraft(id, userId) { return Number(run("DELETE FROM attempts WHERE id = ? AND user_id = ? AND status = 'in_progress'", String(id), userId).changes); },
   };
 }
@@ -117,6 +134,16 @@ export async function openPgStore(poolOrUrl) {
       return run("UPDATE attempts SET state = $1, result = $2, status = 'completed', finished_at = $3, updated_at = $3 WHERE id = $4 AND user_id = $5 AND status = 'in_progress'",
         [state, result, now, id, userId]);
     },
+    async listFiles() { return all('SELECT name, title, kind, mime, size, meta, uploaded_at FROM files ORDER BY name'); },
+    async getPrefs(userId) { const r = await one('SELECT data FROM prefs WHERE user_id = $1', [userId]); return r ? r.data : null; },
+    async putPrefs(userId, data, now) { await run('INSERT INTO prefs (user_id, data, updated_at) VALUES ($1,$2,$3) ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at', [userId, data, now]); },
+    async getFile(name) { return one('SELECT * FROM files WHERE name = $1', [name]); },
+    async putFile(f) {
+      await run(`INSERT INTO files (name, title, kind, mime, size, meta, data, uploaded_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+           ON CONFLICT (name) DO UPDATE SET title = EXCLUDED.title, kind = EXCLUDED.kind, mime = EXCLUDED.mime, size = EXCLUDED.size,
+           meta = EXCLUDED.meta, data = EXCLUDED.data, uploaded_at = EXCLUDED.uploaded_at`, [f.name, f.title, f.kind, f.mime, f.size, f.meta, f.data, f.uploaded_at]);
+    },
+    async deleteFile(name) { return run('DELETE FROM files WHERE name = $1', [name]); },
     async deleteDraft(id, userId) { return run("DELETE FROM attempts WHERE id = $1 AND user_id = $2 AND status = 'in_progress'", [String(id), userId]); },
   };
 }

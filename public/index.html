@@ -2,26 +2,48 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
-  <title>Netzwerk A1 Practice</title>
-  <meta name="description" content="Netzwerk neu A1 German vocabulary with Bengali and English: study cards, tests and saved progress.">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231E5B37'/%3E%3Ctext x='16' y='22' font-size='16' text-anchor='middle' fill='white' font-family='Arial' font-weight='700'%3EA1%3C/text%3E%3C/svg%3E">
+  <title>Netzwerk A1 · German vocabulary trainer</title>
+  <meta name="description" content="All 1,976 words of the Netzwerk neu A1 glossary with article, plural, pronunciation, audio and meanings in your language. Flip cards, short tests, streaks and chapter PDFs.">
+  <meta name="theme-color" content="#fbf6f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0d0709" media="(prefers-color-scheme: dark)">
+  <meta property="og:title" content="Netzwerk A1 · German vocabulary trainer">
+  <meta property="og:description" content="Every Netzwerk A1 word, in your language. Flip cards, tests, streaks and chapter PDFs.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23c8174f'/%3E%3Cstop offset='1' stop-color='%23ff7a3d'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Crect y='26' width='11' height='6' fill='%23111'/%3E%3Crect x='11' y='26' width='10' height='6' fill='%23dd0000'/%3E%3Crect x='21' y='26' width='11' height='6' fill='%23ffce00'/%3E%3Ctext x='16' y='19.5' font-size='13' text-anchor='middle' fill='white' font-family='Arial' font-weight='800'%3EA1%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="/styles.css">
+  <script src="/boot.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script type="module" src="/app.js"></script>
 </head>
-<body>
+<body class="landing">
+  <a class="sr" href="#view">Skip to content</a>
   <header class="topbar">
-    <a class="brand" href="#/">Netzwerk A1 <span>DE · বাংলা · EN</span></a>
-    <nav id="nav" hidden>
-      <a href="#/">Progress</a>
-      <a href="#/study">Study</a>
-      <a href="#/test">New test</a>
+    <a class="brand" href="#/" aria-label="Netzwerk A1 home"><span class="mark">A1</span><span>Netzwerk A1 <small>Glossar trainer</small></span></a>
+    <nav class="nav" id="nav" aria-label="Main">
+      <a href="#/" data-nav="/">Home</a>
+      <a href="#/learn" data-nav="/learn">Learn</a>
+      <a href="#/test" data-nav="/test">Test</a>
+      <a href="#/library" data-nav="/library">Library</a>
     </nav>
-    <div id="userbox"></div>
+    <div class="top-right" id="topright"></div>
   </header>
-  <main id="view" aria-live="polite"><p class="muted pad">Loading…</p></main>
-  <footer class="foot">Personal study tool built from the <i>Netzwerk neu A1</i> glossary (© Ernst Klett Sprachen). Bengali, notes and most example sentences are AI-written; audio is synthetic speech. · <a href="/privacy.html">Privacy</a> · <a href="https://github.com/sami12344/netzwerk-a1-practice">GitHub</a></footer>
+  <main id="view" tabindex="-1"><div class="loading"><span class="spinner"></span>Loading…</div></main>
+  <footer class="foot" id="foot">
+    <span>Built from the <i>Netzwerk neu A1</i> glossary (© Ernst Klett Sprachen) for personal study.</span>
+    <span>Meanings other than English, notes and most example sentences are AI-written. Audio is synthetic speech.</span>
+    <a href="/privacy.html">Privacy</a>
+    <a href="https://github.com/sami12344/netzwerk-a1-practice">GitHub</a>
+  </footer>
+  <nav class="tabbar" id="tabbar" aria-label="Main">
+    <a href="#/" data-nav="/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h5v-6h4v6h5V9.5"/></svg>Home</a>
+    <a href="#/learn" data-nav="/learn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="14" height="15" rx="2.5"/><path d="M7 3h11.5A2.5 2.5 0 0 1 21 5.5V17"/></svg>Learn</a>
+    <a href="#/test" data-nav="/test"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>Test</a>
+    <a href="#/library" data-nav="/library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5V5a2 2 0 0 1 2-2h13v15H6a2 2 0 0 0-2 2 2 2 0 0 0 2 2h13"/></svg>Library</a>
+    <a href="#/me" data-nav="/me"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Me</a>
+  </nav>
 </body>
 </html>

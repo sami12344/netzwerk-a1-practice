@@ -3,20 +3,27 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Privacy · Netzwerk A1 Practice</title>
+  <meta name="referrer" content="no-referrer">
+  <title>Privacy · Netzwerk A1</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="/styles.css">
+  <script src="/boot.js"></script>
 </head>
-<body>
-  <header class="topbar"><a class="brand" href="/">Netzwerk A1 <span>DE · বাংলা · EN</span></a></header>
+<body class="authed">
+  <header class="topbar"><a class="brand" href="/"><span class="mark">A1</span><span>Netzwerk A1 <small>Glossar trainer</small></span></a></header>
   <main>
-    <div class="panel" style="max-width:760px;margin:16px auto">
+    <article class="card prose" style="max-width:760px;margin:8px auto">
+      <span class="eyebrow">Privacy</span>
       <h1>Privacy policy</h1>
-      <p class="muted">Last updated: 27 November 2026</p>
-      <p>Netzwerk A1 Practice is a small, non-commercial vocabulary trainer for learners of German. This page explains what the site stores and why.</p>
+      <p class="muted">Last updated: 28 November 2026</p>
+      <p>Netzwerk A1 is a small, non-commercial vocabulary trainer for learners of German. This page explains what the site stores and why.</p>
       <h2>What we store</h2>
       <ul>
-        <li><b>Your Google account basics</b>, received when you choose <i>Sign in with Google</i>: your Google account ID, name, e-mail address and profile picture URL. They identify you so that your tests and progress are kept for you, including on other devices.</li>
-        <li><b>Your learning records</b>: the tests you start (word range, format, questions), your answers, which answers you revealed, your self-check ratings, scores and dates.</li>
+        <li><b>Your Google account basics</b>, received when you choose <i>Continue with Google</i>: your Google account ID, name, e-mail address and profile picture URL. They identify you so your tests and progress are kept for you, including on other devices.</li>
+        <li><b>Your learning records</b>: the tests you start (word range, format, questions), your answers and when you gave them, which answers you revealed, your self-check ratings, scores and dates. Your streak, daily count and XP are calculated from these.</li>
+        <li><b>Your settings</b>: meaning language, theme (device, light or dark) and daily goal. They are kept in your account and in your browser’s local storage.</li>
         <li><b>A sign-in cookie</b> (<code>nw_sess</code>) that keeps you signed in. The database stores only a hashed version of it. There are no advertising or tracking cookies.</li>
       </ul>
       <h2>What we do not do</h2>
@@ -29,15 +36,16 @@
       <ul>
         <li><b>Google Identity Services</b> handles the sign-in.</li>
         <li><b>Vercel</b> hosts the website, and <b>Neon</b> hosts the PostgreSQL database where your records are kept.</li>
-        <li>When you press <b>Listen</b>, your browser requests the spoken German word from <b>Google Translate's speech service</b>. If that fails, your browser's own German voice is used instead.</li>
+        <li><b>Google Fonts</b> delivers the typefaces, so your browser requests font files from Google’s servers.</li>
+        <li>When you press <b>Listen</b>, your browser requests the spoken German word from <b>Google Translate’s speech service</b>. If that fails, your browser’s own German voice is used instead.</li>
       </ul>
       <h2>Keeping and deleting your data</h2>
-      <p>Your records stay until you ask for them to be deleted. You can discard unfinished tests yourself on the <i>New test</i> page. To have your account and all your records deleted, open an issue on the project's GitHub page,
-        <a href="https://github.com/sami12344/netzwerk-a1-practice/issues">github.com/sami12344/netzwerk-a1-practice</a>, and the site owner will delete them. You can also remove the site's access in your Google account under <i>Security → Third-party apps</i>.</p>
+      <p>Your records stay until you ask for them to be deleted. You can discard unfinished tests yourself on the <i>Test</i> page. To have your account and all your records deleted, open an issue on the project’s GitHub page,
+        <a href="https://github.com/sami12344/netzwerk-a1-practice/issues">github.com/sami12344/netzwerk-a1-practice</a>, and the site owner will delete them. You can also remove the site’s access in your Google account under <i>Security → Third-party apps</i>.</p>
       <h2>Vocabulary content</h2>
-      <p>The word list is based on the <i>Netzwerk neu A1</i> glossary (© Ernst Klett Sprachen GmbH) and is shown to signed-in learners for personal study only.</p>
-      <p><a href="/">← Back to the app</a></p>
-    </div>
+      <p>The word list is based on the <i>Netzwerk neu A1</i> glossary (© Ernst Klett Sprachen GmbH) and is shown to signed-in learners for personal study only. Meanings other than English, usage notes and most example sentences were written with AI assistance and may contain mistakes.</p>
+      <p><a class="btn soft" href="/">← Back to the app</a></p>
+    </article>
   </main>
 </body>
 </html>
