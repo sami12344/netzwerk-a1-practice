@@ -1,0 +1,24 @@
+{
+  "name": "netzwerk-a1-practice",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Netzwerk neu A1 German–Bengali–English vocabulary practice with Google sign-in, tests and saved progress",
+  "type": "module",
+  "main": "server/server.js",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server/server.js",
+    "dev": "node --env-file-if-exists=.env server/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "google-auth-library": "^9.15.1",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "pg-mem": "^3.0.14"
+  }
+}

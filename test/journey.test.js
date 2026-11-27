@@ -1,0 +1,304 @@
+// End-to-end tests through the real HTTP API, run against both storage back ends
+// (SQLite and an in-memory PostgreSQL emulator), plus engine-wide checks over all 1,976 entries.
+// Needs the private dataset at data/vocab.json (not in the public repository); tests are skipped without it.
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { newDb } from 'pg-mem';
+import { createApp } from '../server/server.js';
+import { openSqliteStore, openPgStore } from '../server/store.js';
+import { buildTest, resolveRange, blocks, nextRange, acceptedGerman, checkGerman, checkEnglish, evaluate } from '../public/engine.js';
+
+const DATA = new URL('../data/vocab.json', import.meta.url);
+const HAS_DATA = fs.existsSync(DATA);
+const vocab = HAS_DATA ? JSON.parse(fs.readFileSync(DATA, 'utf8')) : [];
+const byId = new Map(vocab.map((v) => [v.id, v]));
+const SKIP = HAS_DATA ? false : 'data/vocab.json (private dataset) is not present';
+const STORES = [
+  ['SQLite', () => openSqliteStore(':memory:')],
+  ['PostgreSQL (pg-mem)', () => { const { Pool } = newDb().adapters.createPg(); return openPgStore(new Pool()); }],
+];
+const fakeGoogle = async (cred) => {
+  if (cred === 'good-token') return { sub: 'google-sub-123', email: 'learner@example.com', email_verified: true, name: 'Real Learner' };
+  if (cred === 'owner-token') return { sub: 'google-sub-owner', email: 'owner@example.com', email_verified: true, name: 'Owner' };
+  throw new Error('bad token');
+};
+
+let base;
+async function startServer(extra = {}) {
+  const app = await createApp({
+    env: { ALLOW_DEV_LOGIN: '1', NODE_ENV: 'test', GOOGLE_CLIENT_ID: 'test-client.apps.googleusercontent.com', ALLOWED_EMAILS: '', ADMIN_EMAILS: 'owner@example.com', ...extra.env },
+    verifyGoogle: fakeGoogle, store: extra.store, vocabFile: extra.vocabFile,
+  });
+  const srv = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+  return { srv, url: `http://127.0.0.1:${srv.address().port}` };
+}
+
+function client(u) {
+  let cookie = '';
+  const call = async (method, url, body, extra = {}) => {
+    const headers = { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch', ...extra };
+    if (cookie) headers.Cookie = cookie;
+    const res = await fetch((u || base) + url, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    const sc = res.headers.get('set-cookie');
+    if (sc) cookie = sc.split(';')[0].endsWith('=') ? '' : sc.split(';')[0];
+    let data = null; try { data = await res.json(); } catch { /* none */ }
+    return { status: res.status, data };
+  };
+  return { call, get cookie() { return cookie; } };
+}
+
+async function signIn(c, name) {
+  const r = await c.call('POST', '/api/auth/dev-login', { name });
+  assert.equal(r.status, 200);
+  return r.data.user;
+}
+
+async function answerAll(c, att, plan) {
+  // plan(q, i) -> {reveal: bool, value} ; reveals are saved first, like the browser does
+  for (const q of att.questions) {
+    const p = plan(q, q.index);
+    if (p.reveal) {
+      const r = await c.call('PUT', `/api/attempts/${att.id}/state`, { state: { [q.index]: { everRevealed: true, shown: true, assisted: true } } });
+      assert.equal(r.status, 200);
+    }
+    if (p.value !== undefined) {
+      const r = await c.call('PUT', `/api/attempts/${att.id}/state`, { state: { [q.index]: { first: { value: p.value }, latest: p.value, everRevealed: !!p.reveal, assisted: !!p.reveal } } });
+      assert.equal(r.status, 200);
+    }
+  }
+}
+const wrongIndex = (q) => (q.correctIndex + 1) % q.options.length;
+
+for (const [name, makeStore] of STORES) {
+  describe(`API on ${name}`, () => {
+    let srv;
+    before(async () => { const s = await startServer({ store: await makeStore() }); srv = s.srv; base = s.url; });
+    after(() => srv.close());
+
+  test('learner journey: 1–30 MC 24/30, retry 30/30, continue 31–60', { skip: SKIP }, async () => {
+    const c = client();
+    await signIn(c, 'journey');
+    let d = (await c.call('GET', '/api/dashboard')).data;
+    assert.equal(d.testsCompleted, 0); assert.equal(d.practised, 0); assert.equal(d.learned, 0); assert.equal(d.total, 1976);
+
+    const a1 = (await c.call('POST', '/api/attempts', { range: { from: 1, to: 30 }, mode: 'mc' })).data;
+    assert.equal(a1.questions.length, 30);
+    assert.deepEqual(a1.questions.map((q) => q.entryId), Array.from({ length: 30 }, (_, i) => i + 1));
+    for (const q of a1.questions) {
+      assert.equal(q.format, 'mc'); assert.equal(q.options.length, 4);
+      assert.equal(new Set(q.options.map((o) => o.toLowerCase())).size, 4, 'four distinct options');
+      assert.ok(q.correctIndex >= 0 && q.correctIndex < 4);
+    }
+    // 24 correct unaided, 4 wrong, 2 revealed before answering
+    await answerAll(c, a1, (q, i) => i < 24 ? { value: q.correctIndex } : i < 28 ? { value: wrongIndex(q) } : { reveal: true, value: q.correctIndex });
+    const f1 = (await c.call('POST', `/api/attempts/${a1.id}/finish`, {})).data;
+    assert.equal(f1.status, 'completed');
+    assert.equal(f1.result.objective.earned, 24); assert.equal(f1.result.objective.total, 30); assert.equal(f1.result.objective.pct, 80);
+    assert.deepEqual(f1.result.objective.assisted, [29, 30]); assert.deepEqual(f1.result.objective.wrong, [25, 26, 27, 28]);
+    d = (await c.call('GET', '/api/dashboard')).data;
+    assert.equal(d.testsCompleted, 1); assert.equal(d.practised, 30); assert.equal(d.learned, 0);
+
+    // refresh and reopen the result; finishing twice still gives one completed test
+    const again = (await c.call('GET', `/api/attempts/${a1.id}`)).data;
+    assert.equal(again.result.objective.earned, 24);
+    const f1b = await c.call('POST', `/api/attempts/${a1.id}/finish`, {});
+    assert.equal(f1b.status, 200); assert.equal(f1b.data.result.objective.earned, 24);
+    assert.equal((await c.call('GET', '/api/dashboard')).data.testsCompleted, 1);
+    // a finished test can no longer be changed
+    assert.equal((await c.call('PUT', `/api/attempts/${a1.id}/state`, { state: { 0: { first: { value: 0 } } } })).status, 409);
+
+    // retry: identical prompts and options, new dated attempt
+    const a2 = (await c.call('POST', `/api/attempts/${a1.id}/retry`)).data;
+    assert.notEqual(a2.id, a1.id); assert.equal(a2.retryOf, a1.id); assert.deepEqual(a2.questions, a1.questions);
+    await answerAll(c, a2, (q) => ({ value: q.correctIndex }));
+    const f2 = (await c.call('POST', `/api/attempts/${a2.id}/finish`, {})).data;
+    assert.equal(f2.result.objective.earned, 30);
+    d = (await c.call('GET', '/api/dashboard')).data;
+    assert.equal(d.testsCompleted, 2); assert.equal(d.practised, 30); assert.equal(d.learned, 24);
+    assert.deepEqual(d.history.map((h) => h.objective.earned), [30, 24], 'two saved scores, newest first');
+    assert.equal((await c.call('GET', `/api/attempts/${a1.id}`)).data.result.objective.earned, 24, 'old score preserved');
+
+    // continue with the next words
+    const nx = nextRange(1, 30);
+    assert.deepEqual(nx, { from: 31, to: 60 });
+    const a3 = (await c.call('POST', '/api/attempts', { range: nx, mode: 'mc' })).data;
+    assert.equal(a3.questions[0].entryId, 31); assert.equal(a3.questions.length, 30);
+    await answerAll(c, a3, (q) => ({ value: q.correctIndex }));
+    await c.call('POST', `/api/attempts/${a3.id}/finish`, {});
+    d = (await c.call('GET', '/api/dashboard')).data;
+    assert.equal(d.testsCompleted, 3); assert.equal(d.practised, 60); assert.equal(d.learned, 24);
+    assert.deepEqual(d.next, { from: 61, to: 90 });
+    assert.equal(d.chapters[0].practised, 60);
+  });
+
+    test('one-word range, final partial range and invalid input', { skip: SKIP }, async () => {
+    const c = client(); await signIn(c, 'ranges');
+    const one = (await c.call('POST', '/api/attempts', { range: { start: 818, count: 1 }, mode: 'short' })).data;
+    assert.equal(one.questions.length, 1); assert.equal(one.questions[0].entryId, 818);
+    const last = blocks(30).at(-1);
+    assert.equal(last.label, '1951–1976 (26 words)');
+    assert.equal(resolveRange({ start: 1951, count: 30 }).label, '1951–1976 (26 words) (only 26 words remain)');
+    const fin = (await c.call('POST', '/api/attempts', { range: { from: 1951, to: 1976 }, mode: 'mixed' })).data;
+    assert.equal(fin.questions.length, 26); assert.equal(fin.questions.at(-1).entryId, 1976);
+    assert.equal(nextRange(1951, 1976), null, 'end of glossary');
+    for (const [range, msg] of [[{ from: 0, to: 5 }, /between 1 and 1976/], [{ from: 10, to: 5 }, /same as or after/], [{ from: 1, to: 2000 }, /between 1 and 1976/],
+      [{ from: 'x', to: 5 }, /whole number/], [{ start: 5, count: 0 }, /at least 1/]]) {
+      const r = await c.call('POST', '/api/attempts', { range, mode: 'mc' });
+      assert.equal(r.status, 400); assert.match(r.data.error, msg);
+    }
+    assert.equal((await c.call('POST', '/api/attempts', { range: { from: 1, to: 5 }, mode: 'nope' })).status, 400);
+  });
+
+    test('writing: self-assessed marks, assisted and unrated items, writing-only result', { skip: SKIP }, async () => {
+    const c = client(); await signIn(c, 'writer');
+    const a = (await c.call('POST', '/api/attempts', { range: { from: 1, to: 3 }, mode: 'writing' })).data;
+    const put = (st) => c.call('PUT', `/api/attempts/${a.id}/state`, { state: st });
+    await put({ 0: { first: { value: 'Mein Freund spricht Bulgarisch.' } } });
+    await put({ 0: { everRevealed: true, shown: true, self: { meaning: true, grammar: true, usage: true } } });
+    await put({ 1: { everRevealed: true, shown: true, assisted: true } });
+    await put({ 1: { first: { value: 'Ich spreche Deutsch.' }, self: { meaning: true, grammar: true, usage: true } } });
+    await put({ 2: { first: { value: 'Ich lerne Englisch.' } } });
+    const f = (await c.call('POST', `/api/attempts/${a.id}/finish`, {})).data;
+    assert.equal(f.result.objective.total, 0);
+    assert.equal(f.result.writing.points, 3); assert.equal(f.result.writing.possible, 9);
+    assert.deepEqual(f.result.writing.assisted, [2]); assert.deepEqual(f.result.writing.unrated, [3]);
+    assert.equal(f.result.questions[0].learnedSuccess, true); assert.equal(f.result.questions[1].learnedSuccess, false);
+  });
+
+    test('individual reveal, permanent assisted flag, first answer kept, resume after refresh', { skip: SKIP }, async () => {
+    const c = client(); await signIn(c, 'reveal');
+    const a = (await c.call('POST', '/api/attempts', { range: { from: 100, to: 110 }, mode: 'mc' })).data;
+    await c.call('PUT', `/api/attempts/${a.id}/state`, { state: { 3: { everRevealed: true, shown: true, assisted: true } } });
+    let st = (await c.call('GET', `/api/attempts/${a.id}`)).data.state;
+    assert.deepEqual(Object.keys(st).filter((k) => st[k].everRevealed), ['3'], 'only question 4 revealed');
+    // hide again and try to clear the flag: still assisted
+    await c.call('PUT', `/api/attempts/${a.id}/state`, { state: { 3: { shown: false, assisted: false, everRevealed: false } } });
+    st = (await c.call('GET', `/api/attempts/${a.id}`)).data.state;
+    assert.equal(st[3].assisted, true); assert.equal(st[3].everRevealed, true); assert.equal(st[3].shown, false);
+    // first committed answer cannot be replaced
+    const q0 = a.questions[0];
+    await c.call('PUT', `/api/attempts/${a.id}/state`, { state: { 0: { first: { value: wrongIndex(q0) } } } });
+    await c.call('PUT', `/api/attempts/${a.id}/state`, { state: { 0: { first: { value: q0.correctIndex } } } });
+    st = (await c.call('GET', `/api/attempts/${a.id}`)).data.state;
+    assert.equal(st[0].first.value, wrongIndex(q0)); assert.equal(st[0].first.correct, false);
+    // a reveal after answering keeps the earned result
+    const q1 = a.questions[1];
+    await c.call('PUT', `/api/attempts/${a.id}/state`, { state: { 1: { first: { value: q1.correctIndex } } } });
+    await c.call('PUT', `/api/attempts/${a.id}/state`, { state: { 1: { everRevealed: true, shown: true } } });
+    // resume: listed as in progress with 2 answered
+    const list = (await c.call('GET', '/api/attempts?status=in_progress')).data;
+    assert.equal(list.length, 1); assert.equal(list[0].answered, 2);
+    const f = (await c.call('POST', `/api/attempts/${a.id}/finish`, {})).data;
+    assert.equal(f.result.objective.earned, 1);
+    assert.deepEqual(f.result.objective.assisted, [4]);
+    const d = (await c.call('GET', '/api/dashboard')).data;
+    assert.equal(d.practised, 3, 'two answered + one revealed; untouched skips stay new');
+  });
+
+    test('sign back in on another device and isolate two learners', { skip: SKIP }, async () => {
+    const a = client(); await signIn(a, 'alice');
+    const att = (await a.call('POST', '/api/attempts', { range: { from: 1, to: 2 }, mode: 'mc' })).data;
+    await answerAll(a, att, (q) => ({ value: q.correctIndex }));
+    await a.call('POST', `/api/attempts/${att.id}/finish`, {});
+    await a.call('POST', '/api/auth/logout');
+    assert.equal((await a.call('GET', '/api/dashboard')).status, 401, 'signed out');
+    const a2 = client(); await signIn(a2, 'alice'); // second device
+    assert.equal((await a2.call('GET', '/api/dashboard')).data.testsCompleted, 1);
+    const b = client(); await signIn(b, 'bob');
+    assert.equal((await b.call('GET', `/api/attempts/${att.id}`)).status, 404);
+    assert.equal((await b.call('PUT', `/api/attempts/${att.id}/state`, { state: {} })).status, 404);
+    assert.equal((await b.call('POST', `/api/attempts/${att.id}/finish`, {})).status, 404);
+    assert.equal((await b.call('POST', `/api/attempts/${att.id}/retry`)).status, 404);
+    assert.equal((await b.call('GET', '/api/dashboard')).data.testsCompleted, 0);
+    assert.equal((await b.call('GET', '/api/attempts')).data.length, 0);
+  });
+
+    test('Google sign-in path, CSRF header and signed-out access', { skip: SKIP }, async () => {
+    const g = client();
+    assert.equal((await g.call('POST', '/api/auth/google', { credential: 'forged' })).status, 401);
+    const ok = await g.call('POST', '/api/auth/google', { credential: 'good-token' });
+    assert.equal(ok.status, 200); assert.equal(ok.data.user.email, 'learner@example.com'); assert.equal(ok.data.user.dev, false);
+    assert.equal((await g.call('GET', '/api/vocab')).data.length, 1976);
+    const anon = client();
+    assert.equal((await anon.call('GET', '/api/vocab')).status, 401);
+    const r = await fetch(base + '/api/auth/dev-login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"name":"x1"}' });
+    assert.equal(r.status, 403, 'missing X-Requested-With header is refused');
+  });
+  });
+}
+
+test('short answer checking: articles, case contrasts, umlauts, punctuation', { skip: SKIP }, () => {
+  const oma = byId.get(818);
+  assert.equal(checkGerman(oma, '  die   Oma. ').correct, true, 'spacing and final punctuation are harmless');
+  assert.match(checkGerman(oma, 'der Oma').feedback, /Wrong article.*die.*feminine/);
+  assert.match(checkGerman(oma, 'Oma').feedback, /Article missing/);
+  assert.equal(checkGerman(byId.get(12), 'sie').correct, false, 'Sie ≠ sie');
+  assert.equal(checkGerman(byId.get(109), 'sie').correct, true);
+  assert.equal(checkGerman(byId.get(512), 'schön').correct, false, 'schon ≠ schön');
+  assert.match(checkGerman(byId.get(512), 'schön').feedback, /umlaut/);
+  assert.equal(checkGerman(byId.get(27), 'die Kranke').correct, true);
+  assert.equal(checkGerman(byId.get(27), 'der Kranke').correct, true);
+  assert.equal(checkGerman(byId.get(16), 'zuordnen').correct, true);
+  assert.equal(checkGerman(byId.get(42), 'kennen').correct, true);
+  // every entry: its own accepted answer is correct, and its English meaning is accepted
+  for (const e of vocab) {
+    const acc = acceptedGerman(e);
+    assert.ok(acc.length > 0, 'accepted answer for ' + e.id);
+    assert.equal(checkGerman(e, acc[0]).correct, true, 'German answer for ' + e.id);
+    assert.equal(checkEnglish(e, e.en).correct, true, 'English answer for ' + e.id);
+  }
+});
+
+test('multiple choice over all 1,976 entries: four distinct options, exactly one correct', { skip: SKIP }, () => {
+  for (const seed of [1, 99, 2026]) {
+    const qs = buildTest(vocab, 1, 1976, 'mc', seed);
+    assert.equal(qs.length, 1976);
+    for (const q of qs) {
+      assert.equal(q.options.length, 4);
+      assert.equal(new Set(q.options.map((o) => o.toLowerCase())).size, 4, `distinct options #${q.entryId}`);
+      const correct = q.options.filter((_, i) => evaluate(q, byId.get(q.entryId), i).correct);
+      assert.equal(correct.length, 1, `exactly one correct #${q.entryId}`);
+      if (q.kind === 'meaning-en') assert.equal(q.options.filter((o) => o === byId.get(q.entryId).en).length, 1);
+    }
+  }
+  const mixed = buildTest(vocab, 1, 30, 'mixed', 5);
+  const count = (f) => mixed.filter((q) => q.format === f).length;
+  assert.deepEqual([count('mc'), count('short'), count('writing')], [10, 10, 10]);
+});
+
+test('real Google verifier rejects a malformed token; production disables test sign-in', async () => {
+  const app = await createApp({ vocabFile: null, env: { DATABASE_PATH: ':memory:', NODE_ENV: 'production', SESSION_SECRET: 's'.repeat(40), GOOGLE_CLIENT_ID: 'x.apps.googleusercontent.com', ALLOW_DEV_LOGIN: '1' } });
+  const srv = await new Promise((res) => { const s = app.listen(0, () => res(s)); });
+  const u = `http://127.0.0.1:${srv.address().port}`;
+  const h = { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' };
+  const bad = await fetch(u + '/api/auth/google', { method: 'POST', headers: h, body: JSON.stringify({ credential: 'not.a.jwt' }) });
+  assert.equal(bad.status, 401);
+  const dev = await fetch(u + '/api/auth/dev-login', { method: 'POST', headers: h, body: JSON.stringify({ name: 'mallory' }) });
+  assert.notEqual(dev.status, 200);
+  const cfg = await (await fetch(u + '/api/config')).json();
+  assert.equal(cfg.devLogin, false);
+  srv.close();
+});
+
+test('missing dataset: 503 until the owner uploads it; only ADMIN_EMAILS may upload', { skip: SKIP }, async () => {
+  const { srv, url } = await startServer({ store: await openSqliteStore(':memory:'), vocabFile: null });
+  try {
+    const learner = client(url);
+    await learner.call('POST', '/api/auth/google', { credential: 'good-token' });
+    assert.equal((await learner.call('GET', '/api/config')).data.vocabLoaded, false);
+    const miss = await learner.call('GET', '/api/vocab');
+    assert.equal(miss.status, 503); assert.equal(miss.data.vocabMissing, true);
+    assert.equal((await learner.call('POST', '/api/attempts', { range: { from: 1, to: 5 }, mode: 'mc' })).status, 503);
+    assert.equal((await learner.call('POST', '/api/admin/vocab', vocab)).status, 403, 'non-owner refused');
+    const owner = client(url);
+    const me = await owner.call('POST', '/api/auth/google', { credential: 'owner-token' });
+    assert.equal(me.data.user.admin, true);
+    assert.equal((await owner.call('POST', '/api/admin/vocab', [{ id: 2 }])).status, 400, 'invalid dataset refused');
+    const up = await owner.call('POST', '/api/admin/vocab', vocab);
+    assert.equal(up.status, 200); assert.equal(up.data.entries, 1976);
+    assert.equal((await learner.call('GET', '/api/vocab')).data.length, 1976);
+    const a = await learner.call('POST', '/api/attempts', { range: { from: 1951, to: 1976 }, mode: 'mc' });
+    assert.equal(a.status, 201); assert.equal(a.data.questions.length, 26);
+  } finally { srv.close(); }
+});

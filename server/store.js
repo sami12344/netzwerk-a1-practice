@@ -1,0 +1,131 @@
+// Storage layer with two interchangeable back ends:
+//   * SQLite (Node's built-in node:sqlite) for local use and tests
+//   * PostgreSQL (e.g. Neon via the Vercel Marketplace) when DATABASE_URL / POSTGRES_URL is set
+// Every attempt query takes the owner's user id, so ownership is enforced in the data layer itself.
+import fs from 'node:fs';
+import path from 'node:path';
+
+const SQLITE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, google_sub TEXT NOT NULL UNIQUE, email TEXT, name TEXT, picture TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS attempts (
+  id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, range_from INTEGER NOT NULL, range_to INTEGER NOT NULL,
+  mode TEXT NOT NULL, questions TEXT NOT NULL, state TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL, result TEXT, retry_of TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, finished_at TEXT);
+CREATE INDEX IF NOT EXISTS attempts_user_status ON attempts(user_id, status, created_at);
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`;
+
+const PG_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS users (id SERIAL PRIMARY KEY, google_sub TEXT NOT NULL UNIQUE, email TEXT, name TEXT, picture TEXT, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at TEXT NOT NULL, expires_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS attempts (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, range_from INTEGER NOT NULL, range_to INTEGER NOT NULL,
+     mode TEXT NOT NULL, questions TEXT NOT NULL, state TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL, result TEXT, retry_of TEXT,
+     created_at TEXT NOT NULL, updated_at TEXT NOT NULL, finished_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS attempts_user_status ON attempts(user_id, status, created_at)`,
+  `CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id)`,
+  `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+];
+
+const ATTEMPT_COLS = 'id, user_id, range_from, range_to, mode, questions, state, status, result, retry_of, created_at, updated_at, finished_at';
+
+// ------------------------------------------------------------------ SQLite
+export async function openSqliteStore(file) {
+  const { DatabaseSync } = await import('node:sqlite');
+  if (file !== ':memory:') fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  db.exec(SQLITE_SCHEMA);
+  const one = (sql, ...a) => db.prepare(sql).get(...a) || null;
+  const all = (sql, ...a) => db.prepare(sql).all(...a);
+  const run = (sql, ...a) => db.prepare(sql).run(...a);
+  return {
+    kind: 'sqlite',
+    async getSetting(k) { const r = one('SELECT value FROM settings WHERE key = ?', k); return r ? r.value : null; },
+    async setSetting(k, v) { run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, v); },
+    async addSettingIfMissing(k, v) { run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING', k, v); return this.getSetting(k); },
+    async userBySub(sub) { return one('SELECT * FROM users WHERE google_sub = ?', sub); },
+    async userById(id) { return one('SELECT * FROM users WHERE id = ?', id); },
+    async insertUser(u) {
+      const r = run('INSERT INTO users (google_sub, email, name, picture, created_at) VALUES (?,?,?,?,?)', u.sub, u.email, u.name, u.picture, u.created_at);
+      return one('SELECT * FROM users WHERE id = ?', Number(r.lastInsertRowid));
+    },
+    async updateUser(id, u) { run('UPDATE users SET email = ?, name = ?, picture = ? WHERE id = ?', u.email, u.name, u.picture, id); return one('SELECT * FROM users WHERE id = ?', id); },
+    async insertSession(h, userId, created, expires) { run('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?,?,?,?)', h, userId, created, expires); },
+    async userBySession(h, now) { return one('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?', h, now); },
+    async deleteSession(h) { run('DELETE FROM sessions WHERE token_hash = ?', h); },
+    async insertAttempt(a) {
+      run(`INSERT INTO attempts (id, user_id, range_from, range_to, mode, questions, state, status, retry_of, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+        a.id, a.user_id, a.range_from, a.range_to, a.mode, a.questions, a.state, a.status, a.retry_of, a.created_at, a.updated_at);
+    },
+    async attempt(id, userId) { return one(`SELECT ${ATTEMPT_COLS} FROM attempts WHERE id = ? AND user_id = ?`, String(id), userId); },
+    async attempts(userId, status) {
+      return status ? all(`SELECT ${ATTEMPT_COLS} FROM attempts WHERE user_id = ? AND status = ? ORDER BY created_at DESC`, userId, status)
+        : all(`SELECT ${ATTEMPT_COLS} FROM attempts WHERE user_id = ? ORDER BY created_at DESC`, userId);
+    },
+    async completedAsc(userId) { return all(`SELECT ${ATTEMPT_COLS} FROM attempts WHERE user_id = ? AND status = 'completed' ORDER BY finished_at ASC`, userId); },
+    async saveState(id, userId, state, now) { return Number(run("UPDATE attempts SET state = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'in_progress'", state, now, id, userId).changes); },
+    async finish(id, userId, state, result, now) {
+      return Number(run("UPDATE attempts SET state = ?, result = ?, status = 'completed', finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'in_progress'",
+        state, result, now, now, id, userId).changes);
+    },
+    async deleteDraft(id, userId) { return Number(run("DELETE FROM attempts WHERE id = ? AND user_id = ? AND status = 'in_progress'", String(id), userId).changes); },
+  };
+}
+
+// ------------------------------------------------------------------ PostgreSQL
+export async function openPgStore(poolOrUrl) {
+  let pool = poolOrUrl;
+  if (typeof poolOrUrl === 'string') {
+    const pg = (await import('pg')).default;
+    const local = /localhost|127\.0\.0\.1/.test(poolOrUrl);
+    pool = new pg.Pool({ connectionString: poolOrUrl, max: 3, idleTimeoutMillis: 10000, ssl: local ? false : { rejectUnauthorized: false } });
+  }
+  for (const sql of PG_SCHEMA) await pool.query(sql);
+  const one = async (sql, a = []) => (await pool.query(sql, a)).rows[0] || null;
+  const all = async (sql, a = []) => (await pool.query(sql, a)).rows;
+  const run = async (sql, a = []) => (await pool.query(sql, a)).rowCount;
+  return {
+    kind: 'postgres',
+    async getSetting(k) { const r = await one('SELECT value FROM settings WHERE key = $1', [k]); return r ? r.value : null; },
+    async setSetting(k, v) { await run('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [k, v]); },
+    async addSettingIfMissing(k, v) { await run('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', [k, v]); return this.getSetting(k); },
+    async userBySub(sub) { return one('SELECT * FROM users WHERE google_sub = $1', [sub]); },
+    async userById(id) { return one('SELECT * FROM users WHERE id = $1', [id]); },
+    async insertUser(u) {
+      return one('INSERT INTO users (google_sub, email, name, picture, created_at) VALUES ($1,$2,$3,$4,$5) RETURNING *', [u.sub, u.email, u.name, u.picture, u.created_at]);
+    },
+    async updateUser(id, u) { return one('UPDATE users SET email = $1, name = $2, picture = $3 WHERE id = $4 RETURNING *', [u.email, u.name, u.picture, id]); },
+    async insertSession(h, userId, created, expires) { await run('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES ($1,$2,$3,$4)', [h, userId, created, expires]); },
+    async userBySession(h, now) { return one('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > $2', [h, now]); },
+    async deleteSession(h) { await run('DELETE FROM sessions WHERE token_hash = $1', [h]); },
+    async insertAttempt(a) {
+      await run(`INSERT INTO attempts (id, user_id, range_from, range_to, mode, questions, state, status, retry_of, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [a.id, a.user_id, a.range_from, a.range_to, a.mode, a.questions, a.state, a.status, a.retry_of, a.created_at, a.updated_at]);
+    },
+    async attempt(id, userId) { return one(`SELECT ${ATTEMPT_COLS} FROM attempts WHERE id = $1 AND user_id = $2`, [String(id), userId]); },
+    async attempts(userId, status) {
+      return status ? all(`SELECT ${ATTEMPT_COLS} FROM attempts WHERE user_id = $1 AND status = $2 ORDER BY created_at DESC`, [userId, status])
+        : all(`SELECT ${ATTEMPT_COLS} FROM attempts WHERE user_id = $1 ORDER BY created_at DESC`, [userId]);
+    },
+    async completedAsc(userId) { return all(`SELECT ${ATTEMPT_COLS} FROM attempts WHERE user_id = $1 AND status = 'completed' ORDER BY finished_at ASC`, [userId]); },
+    async saveState(id, userId, state, now) { return run("UPDATE attempts SET state = $1, updated_at = $2 WHERE id = $3 AND user_id = $4 AND status = 'in_progress'", [state, now, id, userId]); },
+    async finish(id, userId, state, result, now) {
+      return run("UPDATE attempts SET state = $1, result = $2, status = 'completed', finished_at = $3, updated_at = $3 WHERE id = $4 AND user_id = $5 AND status = 'in_progress'",
+        [state, result, now, id, userId]);
+    },
+    async deleteDraft(id, userId) { return run("DELETE FROM attempts WHERE id = $1 AND user_id = $2 AND status = 'in_progress'", [String(id), userId]); },
+  };
+}
+
+export async function openStore(env, root) {
+  const url = env.DATABASE_URL || env.POSTGRES_URL || '';
+  if (url) return openPgStore(url);
+  const file = env.DATABASE_PATH
+    ? (env.DATABASE_PATH === ':memory:' || path.isAbsolute(env.DATABASE_PATH) ? env.DATABASE_PATH : path.resolve(root, env.DATABASE_PATH))
+    : path.join(root, 'data', 'app.db');
+  return openSqliteStore(file);
+}
