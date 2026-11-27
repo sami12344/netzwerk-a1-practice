@@ -200,24 +200,35 @@ const CH = ['#c8174f', '#f97316', '#d4a106', '#16a34a', '#0891b2', '#2563eb', '#
 const chColor = (n) => CH[(((Number(n) || 1) - 1) % 12 + 12) % 12];
 const artWrap = (t) => t.replace(/^(der|die|das)((?:\/(?:der|die|das))*)(?=\s)/, (m, a) => `<b class="art-${a}">${m}</b>`);
 const deHtml = (line) => artWrap(esc(line));
-const plHtml = (e) => e.de.split('\n').slice(1).map((r) => esc(r).replace(/^Plural · (.*)$/, 'Plural · <b class="art-pl">$1</b>')).join(' · ');
 const langOf = (e, code) => (code === 'en' || code === 'bn' || (e.m && e.m[code]) ? code : 'en');
 const textIn = (code, text, cls = '') => `<span${cls ? ` class="${cls}"` : ''} lang="${code}"${isRtl(code) ? ' dir="rtl"' : ''}>${esc(text)}</span>`;
 const mean = (e, code = lang(), cls = '') => textIn(langOf(e, code), meaning(e, langOf(e, code)), cls);
 const status = (id) => (app.dash ? (app.dash.learnedIds.includes(id) ? 'learned' : app.dash.practisedIds.includes(id) ? 'practised' : '') : '');
 const chapterOf = (id) => app.chapters.find((c) => id >= c.first && id <= c.last) || app.chapters[0];
 
+// Labelled, boxed rows (SAY · PLURAL · meaning · ENGLISH · USE · EXAMPLE), one line between each, like the printed cards.
+const fieldsHtml = (rows) => `<dl class="fields">${rows.map(([k, v, cls = '']) => `<div class="f ${cls}"><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
+function plRows(e) {
+  return e.de.split('\n').slice(1).map((line) => {
+    const [k, ...rest] = line.split(' · ');
+    const val = rest.join(' · ');
+    return ['Plural', `<span lang="de">${k === 'Plural' && val ? `<b class="art-pl">${esc(val)}</b>` : val ? `${esc(k)}: <b class="art-pl">${esc(val)}</b>` : esc(k)}</span>`];
+  });
+}
+const sayRow = (e) => ['Say', esc(e.pron)];
+const meanRow = (e, L) => [langInfo(langOf(e, L)).native, mean(e, L), 'is-mean'];
+const exRow = (e) => ['Example', `<span lang="de">${esc(e.ex)}</span><button class="listen small" data-say="${esc(e.ex)}" aria-label="Listen to the example">${icon('vol')}</button>`, 'is-ex'];
 function vcard(e) {
   const L = lang(), st = status(e.id);
+  const rows = [sayRow(e), ...plRows(e), meanRow(e, L)];
+  if (L !== 'en') rows.push(['English', esc(e.en)]);
+  rows.push(['Use', esc(e.ctx), 'is-use'], exRow(e));
   return `<article class="vcard" style="--c:${chColor(e.chapter)}">
     <div class="top"><span class="num">${pad(e.id)}</span><span class="ref">Kap. ${e.chapter} · S. ${e.page}${e.exercise ? ` · ${esc(e.exercise)}` : ''}</span>
       ${st ? `<span class="pill ${st === 'learned' ? 'good' : ''}">${st === 'learned' ? icon('check', 12) + ' learned' : 'practised'}</span>` : ''}
       <button class="listen small" data-listen="${e.id}" aria-label="Listen: ${esc(e.spoken)}">${icon('vol')}</button></div>
-    <div class="de" lang="de">${deHtml(headword(e))}</div>${e.de.includes('\n') ? `<div class="pl" lang="de">${plHtml(e)}</div>` : ''}
-    <div class="pron">${esc(e.pron)}</div>
-    <div class="mean">${mean(e, L)}</div>${L !== 'en' ? `<div class="en">${esc(e.en)}</div>` : ''}
-    <div class="use">${esc(e.ctx)}</div>
-    <div class="ex" lang="de">${esc(e.ex)}</div>
+    <div class="de" lang="de">${deHtml(headword(e))}</div>
+    ${fieldsHtml(rows)}
   </article>`;
 }
 
@@ -554,7 +565,7 @@ async function renderHome() {
     <div class="card wotd" style="--c:${chColor(wotd.chapter)}">
       <div><div class="muted small">${pad(wotd.id)} · Kapitel ${wotd.chapter}</div><div class="w" lang="de">${deHtml(headword(wotd))}</div><div class="muted">${esc(wotd.pron)}</div></div>
       <button class="listen" data-listen="${wotd.id}" aria-label="Listen">${icon('vol')}</button>
-      <div style="grid-column:1/-1"><div class="m">${mean(wotd, L)}</div>${L !== 'en' ? `<div class="muted">${esc(wotd.en)}</div>` : ''}<div class="exline" lang="de"><span>${esc(wotd.ex)}</span></div></div>
+      <div style="grid-column:1/-1">${fieldsHtml([...plRows(wotd), meanRow(wotd, L), ...(L !== 'en' ? [['English', esc(wotd.en)]] : []), ['Use', esc(wotd.ctx), 'is-use'], exRow(wotd)])}</div>
     </div>
 
     <div class="section-head"><div><h2>Chapters</h2><p class="muted" style="margin:4px 0 0">The ring shows words learned. Tap a chapter to study it.</p></div></div>
@@ -640,16 +651,13 @@ function drawDeck() {
       <div class="face front">
         <div class="meta"><span class="num">${pad(e.id)}</span><span>${st ? `<span class="pill ${st === 'learned' ? 'good' : ''}">${st}</span> ` : ''}Kap. ${e.chapter} · S. ${e.page}</span></div>
         <div class="de-big" lang="de">${deHtml(headword(e))}</div>
-        ${e.de.includes('\n') ? `<div class="pl" lang="de">${plHtml(e)}</div>` : ''}
-        <div class="pron">${esc(e.pron)}</div>
+        ${fieldsHtml([sayRow(e), ...plRows(e)])}
         <div class="hint"><button class="listen" data-listen="${e.id}" aria-label="Listen">${icon('vol')}</button><span>Say it, then tap the card to check.</span></div>
       </div>
       <div class="face back">
         <div class="meta"><span class="num">${pad(e.id)}</span><span lang="${L}">${esc(langInfo(langOf(e, L)).native)}</span></div>
         <div class="mean-big">${mean(e, L)}</div>
-        ${L !== 'en' ? `<div class="en-sub">${esc(e.en)}</div>` : ''}
-        <div class="use">${esc(e.ctx)}</div>
-        <div class="exline"><span lang="de">${esc(e.ex)}</span><button class="listen small" data-say="${esc(e.ex)}" aria-label="Listen to the example">${icon('vol')}</button></div>
+        ${fieldsHtml([...(L !== 'en' ? [['English', esc(e.en)]] : []), ['Use', esc(e.ctx), 'is-use'], exRow(e)])}
       </div>
     </div></div>
     <div class="deck-nav">
@@ -1255,7 +1263,7 @@ async function route(opts = {}) {
   closeSheet();
   stopDemo();
   renderTop();
-  if (!app.user) { renderLanding(); if (!opts.keepScroll) window.scrollTo(0, 0); return; }
+  if (!app.user) { renderLanding(); if (!opts.keepScroll) window.scrollTo({ top: 0, behavior: 'instant' }); return; }
   document.body.classList.remove('landing');
   const [path, query] = (location.hash || '#/').slice(1).split('?');
   const params = new URLSearchParams(query || '');
@@ -1274,7 +1282,7 @@ async function route(opts = {}) {
     if (e.status === 401) { app.user = null; route(); return; }
     view.innerHTML = `<div class="note bad">${esc(e.message)}</div><p><a href="#/">Back home</a></p>`;
   }
-  if (!opts.keepScroll) window.scrollTo(0, 0);
+  if (!opts.keepScroll) window.scrollTo({ top: 0, behavior: 'instant' });
 }
 window.addEventListener('hashchange', () => { if (T.dirty) saveNow(); route(); });
 document.addEventListener('keydown', (ev) => {

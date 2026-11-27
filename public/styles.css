@@ -497,5 +497,35 @@ details.custom[open] summary::before { content: '– '; }
 .books { grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); }
 .book .row { flex-wrap: nowrap; gap: 6px; }
 .steps > *, .home-grid > *, .card, .bento > *, .books > *, .vgrid > *, .chapters > * { min-width: 0; }
-html, body { overflow-x: hidden; }
+html, body { overflow-x: clip; }
 .mean-big:has(> [dir="rtl"]), .vcard .mean:has(> [dir="rtl"]), .wotd .m:has(> [dir="rtl"]), .cue.native:has(> [dir="rtl"]), .word-card .wc-text:has(> [dir="rtl"]) { text-align: right; direction: rtl; }
+
+/* ------------------------------------------------------------------ boxed, labelled card rows (like the printed study cards) */
+.vcard .num { background: var(--c, var(--primary)); color: #fff; padding: 2px 8px; border-radius: 7px; font-size: 12px; letter-spacing: .02em; }
+.vcard .top { margin-bottom: 2px; }
+.vcard .de { margin-top: 2px; }
+.fields { margin: 10px 0 0; border: 1px solid var(--line-2); border-radius: 14px; overflow: hidden; background: var(--surface); text-align: left; }
+.fields .f { display: grid; grid-template-columns: 78px minmax(0, 1fr); }
+.fields .f + .f { border-top: 1px solid var(--line-2); }
+.fields dt { margin: 0; padding: 9px 10px; font-size: 10.5px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; line-height: 1.55;
+  color: var(--c, var(--primary)); background: color-mix(in srgb, var(--c, var(--primary)) 9%, var(--surface)); border-right: 1px solid var(--line-2); overflow-wrap: anywhere; }
+.fields dd { margin: 0; padding: 8px 12px; font-size: 15px; line-height: 1.45; min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
+.fields .is-mean dd { font-size: 18px; font-weight: 650; }
+.fields .is-mean dd:has(> [dir="rtl"]) { direction: rtl; text-align: right; }
+.fields .is-use dd { color: var(--ink-2); font-size: 14px; }
+.fields .is-ex dd { font-style: italic; display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--surface-2); }
+.fields .is-ex .listen { font-style: normal; }
+.face .fields { margin-top: 16px; flex: none; }
+.face.front .fields { max-width: 460px; }
+.face .mean-big { margin-top: 14px; }
+.wotd .fields { margin-top: 12px; position: relative; z-index: 1; }
+.answer .vcard { box-shadow: none; }
+@media (max-width: 560px) { .fields .f { grid-template-columns: 76px minmax(0, 1fr); } .fields dt { padding: 9px 7px; font-size: 10px; letter-spacing: .04em; } .fields dd { padding: 8px 10px; } }
+.vcard .top .ref { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root { --grid-line: rgba(122, 16, 51, .22); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --grid-line: rgba(255, 190, 210, .26); } }
+:root[data-theme="dark"] { --grid-line: rgba(255, 190, 210, .26); }
+.fields { border-color: var(--grid-line); }
+.fields .f + .f { border-top-color: var(--grid-line); }
+.fields dt { border-right-color: var(--grid-line); }
+.fields dt { overflow-wrap: normal; word-break: keep-all; }
