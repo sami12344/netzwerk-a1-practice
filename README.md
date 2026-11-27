@@ -5,7 +5,7 @@ Each entry has its article and plural, an English-spelling pronunciation, the me
 a usage note, a German example sentence and audio. Learners sign in with Google, take tests on any number range,
 reveal answers one question at a time, and keep their scores and progress across devices.
 
-**Live site:** _added after the first Vercel deployment_
+**Live site:** <https://netzwerk-a1-practice.vercel.app> (sign in with Google)
 
 > **About the vocabulary data.** The word list is derived from the *Netzwerk neu A1* glossary (© Ernst Klett Sprachen GmbH), which may be copied for one's own learning and teaching. It is therefore **not** included in this public repository. The site loads it from its private database after the owner uploads it (see [data/README.md](data/README.md)).
 
