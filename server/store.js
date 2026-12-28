@@ -37,6 +37,26 @@ const PG_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS prefs (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 ];
 
+// Study features (books, mistakes, plan, focus time). Same SQL for both back ends; only ever added to, never altered or dropped,
+// so opening an existing database keeps every record in it.
+const USER = 'user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE';
+const STUDY_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS card_status (${USER}, card TEXT NOT NULL, status TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, card))`,
+  `CREATE TABLE IF NOT EXISTS my_words (${USER}, id TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, id))`,
+  `CREATE TABLE IF NOT EXISTS mistakes (${USER}, source_ref TEXT NOT NULL, group_key TEXT NOT NULL, source TEXT NOT NULL, chapter INTEGER, kind TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, source_ref))`,
+  `CREATE INDEX IF NOT EXISTS mistakes_group ON mistakes(user_id, group_key)`,
+  `CREATE TABLE IF NOT EXISTS mistake_groups (${USER}, group_key TEXT NOT NULL, status TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, group_key))`,
+  `CREATE TABLE IF NOT EXISTS mistake_reviews (${USER}, id TEXT NOT NULL, group_key TEXT NOT NULL, answer TEXT NOT NULL, correct INTEGER NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, id))`,
+  `CREATE TABLE IF NOT EXISTS book_pages (${USER}, book TEXT NOT NULL, page INTEGER NOT NULL, data TEXT NOT NULL, rev INTEGER NOT NULL, done_at TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, book, page))`,
+  `CREATE TABLE IF NOT EXISTS submissions (${USER}, id TEXT NOT NULL, book TEXT NOT NULL, page INTEGER NOT NULL, exercise TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, id))`,
+  `CREATE TABLE IF NOT EXISTS ai_cache (key TEXT PRIMARY KEY, kind TEXT NOT NULL, model TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS ai_usage (user_id INTEGER NOT NULL, day TEXT NOT NULL, calls INTEGER NOT NULL, PRIMARY KEY (user_id, day))`,
+  `CREATE TABLE IF NOT EXISTS study_plan (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS study_tasks (${USER}, id TEXT NOT NULL, status TEXT NOT NULL, data TEXT NOT NULL, done_at TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, id))`,
+  `CREATE TABLE IF NOT EXISTS focus_sessions (${USER}, id TEXT NOT NULL, kind TEXT NOT NULL, started_at TEXT NOT NULL, seconds INTEGER NOT NULL, target TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, id))`,
+  `CREATE TABLE IF NOT EXISTS listening (${USER}, id TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, id))`,
+];
+
 const ATTEMPT_COLS = 'id, user_id, range_from, range_to, mode, questions, state, status, result, retry_of, created_at, updated_at, finished_at';
 
 // ------------------------------------------------------------------ SQLite
@@ -46,11 +66,14 @@ export async function openSqliteStore(file) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(SQLITE_SCHEMA);
+  for (const sql of STUDY_SCHEMA) db.exec(sql);
   const one = (sql, ...a) => db.prepare(sql).get(...a) || null;
   const all = (sql, ...a) => db.prepare(sql).all(...a);
   const run = (sql, ...a) => db.prepare(sql).run(...a);
   return {
     kind: 'sqlite',
+    async all(sql, ...a) { return all(sql, ...a); },
+    async run(sql, ...a) { return Number(run(sql, ...a).changes); },
     async getSetting(k) { const r = one('SELECT value FROM settings WHERE key = ?', k); return r ? r.value : null; },
     async setSetting(k, v) { run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, v); },
     async addSettingIfMissing(k, v) { run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING', k, v); return this.getSetting(k); },
@@ -101,12 +124,14 @@ export async function openPgStore(poolOrUrl) {
     const local = /localhost|127\.0\.0\.1/.test(poolOrUrl);
     pool = new pg.Pool({ connectionString: poolOrUrl, max: 3, idleTimeoutMillis: 10000, ssl: local ? false : { rejectUnauthorized: false } });
   }
-  for (const sql of PG_SCHEMA) await pool.query(sql);
+  for (const sql of [...PG_SCHEMA, ...STUDY_SCHEMA]) await pool.query(sql);
   const one = async (sql, a = []) => (await pool.query(sql, a)).rows[0] || null;
   const all = async (sql, a = []) => (await pool.query(sql, a)).rows;
   const run = async (sql, a = []) => (await pool.query(sql, a)).rowCount;
   return {
     kind: 'postgres',
+    async all(sql, ...a) { let i = 0; return all(sql.replace(/\?/g, () => `$${++i}`), a); },
+    async run(sql, ...a) { let i = 0; return run(sql.replace(/\?/g, () => `$${++i}`), a); },
     async getSetting(k) { const r = await one('SELECT value FROM settings WHERE key = $1', [k]); return r ? r.value : null; },
     async setSetting(k, v) { await run('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [k, v]); },
     async addSettingIfMissing(k, v) { await run('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', [k, v]); return this.getSetting(k); },

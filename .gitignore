@@ -6,3 +6,4 @@ data/*.db-*
 # The vocabulary dataset is derived from the copyrighted Klett glossary: keep it out of the public repository.
 data/vocab.json
 .claude/
+public/vendor/

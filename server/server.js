@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OAuth2Client } from 'google-auth-library';
 import { openStore } from './store.js';
+import { studyRoutes } from './study.js';
 import { buildTest, mergeState, score, progress, resolveRange, MODES, LANG_CODES, availableLangs } from '../public/engine.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -73,12 +74,13 @@ export async function createApp(opts = {}) {
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     res.setHeader('Content-Security-Policy', [
       "default-src 'self'",
-      "script-src 'self' https://accounts.google.com/gsi/client",
-      "frame-src https://accounts.google.com/gsi/",
-      "connect-src 'self' https://accounts.google.com/gsi/",
+      "script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client",
+      "worker-src 'self' blob:",
+      "frame-src https://accounts.google.com/gsi/ https://www.youtube-nocookie.com",
+      "connect-src 'self' blob: data: https://accounts.google.com/gsi/",
       "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com",
-      "img-src 'self' data: https://*.googleusercontent.com",
+      "img-src 'self' data: blob: https://*.googleusercontent.com",
       "media-src 'self' https://translate.google.com blob:",
       "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
     ].join('; '));
@@ -293,6 +295,7 @@ export async function createApp(opts = {}) {
     const a = load(row);
     const merged = mergeState(a.state, req.body.state || {}, a.questions, vocabById);
     await store.saveState(a.id, req.user.id, JSON.stringify(merged), now());
+    if (Object.values(merged).some((s) => s.first && s.first.correct === false)) await app.locals.logAttempt(req.user.id, a.id);
     res.json({ state: merged });
   }));
 
@@ -304,11 +307,13 @@ export async function createApp(opts = {}) {
     if (a.status !== 'completed') {
       const merged = mergeState(a.state, (req.body && req.body.state) || {}, a.questions, vocabById);
       await store.finish(a.id, req.user.id, JSON.stringify(merged), JSON.stringify(score(a.questions, merged)), now());
+      await app.locals.logAttempt(req.user.id, a.id);
     }
     res.json(load(await store.attempt(a.id, req.user.id)));
   }));
 
   app.delete('/api/attempts/:id', requireUser, wrap(async (req, res) => {
+    await app.locals.logAttempt(req.user.id, req.params.id); // mistakes stay in the log even when the unfinished test is discarded
     res.json({ deleted: await store.deleteDraft(req.params.id, req.user.id) });
   }));
 
@@ -342,6 +347,8 @@ export async function createApp(opts = {}) {
       days, xp, learnedIds: p.learnedIds, practisedIds,
       learnedRule: 'An entry is learned after two correct unaided answers on two different completed tests. Writing counts only when the sentence was committed before the answer was shown and self-checked 3/3.' });
   }));
+
+  studyRoutes(app, { store, requireUser, requireVocab, wrap, now, env, getVocab, aiClient: opts.aiClient });
 
   app.get(['/healthz', '/api/healthz'], wrap(async (req, res) => res.json({ ok: true, storage: store.kind, vocabLoaded: !!(await getVocab()) })));
   app.use(express.static(path.join(ROOT, 'public'), { extensions: ['html'], maxAge: PROD ? '1h' : 0 }));

@@ -68,6 +68,11 @@ const I = {
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   layers: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', play: '<path d="M7 4.5v15l12-7.5z"/>', pause: '<path d="M8 5v14M16 5v14"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>', redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>',
+  marker: '<path d="m9 11 6-7 5 5-7 6z"/><path d="m9 11-3 3 4 4 3-3M6 14l-3 6 7-2"/>', eraser: '<path d="m7 21-4.3-4.3a1.5 1.5 0 0 1 0-2.1L13.6 3.7a1.5 1.5 0 0 1 2.1 0l4.6 4.6a1.5 1.5 0 0 1 0 2.1L10 21z"/><path d="M21 21H7M8 9l7 7"/>',
+  spark: '<path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9z"/><path d="M19 16v5M16.5 18.5h5"/>', timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/>', cup: '<path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M17 10h1.5a2.5 2.5 0 0 1 0 5H17M8 2v3M12 2v3"/>',
+  book: '<path d="M12 6.5C10 5 7 4.5 3 4.5v14c4 0 7 .5 9 2 2-1.5 5-2 9-2v-14c-4 0-7 .5-9 2z"/><path d="M12 6.5v14"/>', ear: '<path d="M7 9a5 5 0 0 1 10 0c0 4-4 4.5-4 8a3 3 0 0 1-5.5 1.7"/><path d="M10 9.5a2 2 0 0 1 4 0c0 1.5-1.5 2-1.5 3"/>', loop: '<path d="M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
 };
 const icon = (n, s = 20) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n] || ''}</svg>`;
@@ -106,14 +111,16 @@ function setPrefs(patch) {
 }
 
 // ================================================================== audio
-function speak(text) {
-  if (!('speechSynthesis' in window)) return;
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'de-DE'; u.rate = 0.92;
-  const v = speechSynthesis.getVoices().find((x) => x.lang && x.lang.startsWith('de'));
-  if (v) u.voice = v;
-  speechSynthesis.cancel();
-  speechSynthesis.speak(u);
+let speakAudio = null;
+function stopSpeaking() { try { speechSynthesis.cancel(); } catch { /* unsupported */ } if (speakAudio) { speakAudio.pause(); speakAudio = null; } }
+/** German speech: a German voice of this device if there is one, otherwise spoken audio from Google Translate. */
+function speak(text, rate = 0.92) {
+  stopSpeaking();
+  const voices = 'speechSynthesis' in window ? speechSynthesis.getVoices().filter((x) => /^de/i.test(x.lang || '')) : [];
+  const own = () => { if (!('speechSynthesis' in window)) return; const u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE'; u.rate = rate; if (voices.length) u.voice = voices.find((v) => /natural|online|google|premium/i.test(v.name)) || voices[0]; speechSynthesis.speak(u); };
+  if (voices.length || text.length > 190) { own(); return; }
+  const a = new Audio(`https://translate.google.com/translate_tts?ie=UTF-8&tl=de&client=tw-ob&q=${encodeURIComponent(text)}`); speakAudio = a; a.playbackRate = rate < 0.8 ? 0.75 : 1; a.preservesPitch = true;
+  let fell = false; const fb = () => { if (!fell && speakAudio === a) { fell = true; own(); } }; a.addEventListener('error', fb); a.play().catch(fb);
 }
 function listen(entry) {
   if (!entry.audio) { speak(entry.spoken); return; }
@@ -132,8 +139,9 @@ document.addEventListener('click', (ev) => {
     b.classList.add('pulse'); setTimeout(() => b.classList.remove('pulse'), 600);
     return;
   }
+  if (ev.target.closest('[data-reload]')) { location.reload(); return; }
   const s = ev.target.closest('[data-say]');
-  if (s) { ev.preventDefault(); ev.stopPropagation(); speak(s.dataset.say); }
+  if (s) { ev.preventDefault(); ev.stopPropagation(); speak(s.dataset.say); s.classList.add('pulse'); setTimeout(() => s.classList.remove('pulse'), 600); }
 }, true);
 
 // ================================================================== little delights (all respect reduced motion)
@@ -203,7 +211,20 @@ const deHtml = (line) => artWrap(esc(line));
 const langOf = (e, code) => (code === 'en' || code === 'bn' || (e.m && e.m[code]) ? code : 'en');
 const textIn = (code, text, cls = '') => `<span${cls ? ` class="${cls}"` : ''} lang="${code}"${isRtl(code) ? ' dir="rtl"' : ''}>${esc(text)}</span>`;
 const mean = (e, code = lang(), cls = '') => textIn(langOf(e, code), meaning(e, langOf(e, code)), cls);
-const status = (id) => (app.dash ? (app.dash.learnedIds.includes(id) ? 'learned' : app.dash.practisedIds.includes(id) ? 'practised' : '') : '');
+/** Study status of a card. Studied means: the learner pressed "I know this", or answered it right in a test without peeking. The newest of both counts. */
+function cardState(id) {
+  const c = app.cards; if (!c) return 'new';
+  const custom = String(id).startsWith('c:'), m = c.manual[custom ? id : `v:${id}`], a = custom ? null : c.auto[id];
+  const x = m && (!a || m.at >= a.at) ? m : a;
+  return x ? x.status : 'new';
+}
+async function loadCards(force) { if (!app.cards || force) app.cards = await api('GET', '/api/cards'); return app.cards; }
+const STATE = { new: ['', 'not studied'], studied: ['good', 'studied'], revise: ['warn', 'needs revision'] };
+const statePill = (id) => { const k = cardState(id), [c, t] = STATE[k]; return `<span class="pill ${c}" data-state="${k}">${k === 'studied' ? icon('check', 12) : k === 'revise' ? icon('loop', 12) : ''} ${t}</span>`; };
+/** A word saved from a book, in the shape of a course card. */
+const wordCard = (w) => ({ custom: true, id: `c:${w.id}`, chapter: 0, page: '', de: `${w.article ? `${w.article} ` : ''}${w.lemma.replace(/\|/g, '')}${w.plural ? `\nPlural · ${w.plural}` : w.number ? `\n${w.number}` : ''}`, pron: w.pron, bn: w.bn, en: w.en, ctx: w.from ? `Saved from ${w.from}` : 'Saved word', ex: w.ex || '', spoken: `${w.article ? `${w.article} ` : ''}${w.lemma.replace(/\|/g, '')}`, audio: null });
+const listenBtn = (e, cls = '') => (e.custom ? `<button class="listen ${cls}" data-say="${esc(e.spoken)}" aria-label="Listen: ${esc(e.spoken)}">${icon('vol')}</button>` : `<button class="listen ${cls}" data-listen="${e.id}" aria-label="Listen: ${esc(e.spoken)}">${icon('vol')}</button>`);
+const refText = (e) => (e.custom ? 'My words' : `Kap. ${e.chapter} · S. ${e.page}`);
 const chapterOf = (id) => app.chapters.find((c) => id >= c.first && id <= c.last) || app.chapters[0];
 
 // Labelled, boxed rows (SAY · PLURAL · meaning · ENGLISH · USE · EXAMPLE), one line between each, like the printed cards.
@@ -219,24 +240,25 @@ const sayRow = (e) => ['Say', esc(e.pron)];
 const meanRow = (e, L) => [langInfo(langOf(e, L)).native, mean(e, L), 'is-mean'];
 const exRow = (e) => ['Example', `<span lang="de">${esc(e.ex)}</span><button class="listen small" data-say="${esc(e.ex)}" aria-label="Listen to the example">${icon('vol')}</button>`, 'is-ex'];
 function vcard(e) {
-  const L = lang(), st = status(e.id);
+  const L = lang();
   const rows = [sayRow(e), ...plRows(e), meanRow(e, L)];
   if (L !== 'en') rows.push(['English', esc(e.en)]);
-  rows.push(['Use', esc(e.ctx), 'is-use'], exRow(e));
+  rows.push(['Use', esc(e.ctx), 'is-use']); if (e.ex) rows.push(exRow(e));
   return `<article class="vcard" style="--c:${chColor(e.chapter)}">
-    <div class="top"><span class="num">${pad(e.id)}</span><span class="ref">Kap. ${e.chapter} · S. ${e.page}${e.exercise ? ` · ${esc(e.exercise)}` : ''}</span>
-      ${st ? `<span class="pill ${st === 'learned' ? 'good' : ''}">${st === 'learned' ? icon('check', 12) + ' learned' : 'practised'}</span>` : ''}
-      <button class="listen small" data-listen="${e.id}" aria-label="Listen: ${esc(e.spoken)}">${icon('vol')}</button></div>
+    <div class="top"><span class="num">${e.custom ? 'My word' : pad(e.id)}</span><span class="ref">${refText(e)}${e.exercise ? ` · ${esc(e.exercise)}` : ''}</span>
+      ${app.cards ? statePill(e.id) : ''}
+      ${listenBtn(e, 'small')}</div>
     <div class="de" lang="de">${deHtml(headword(e))}</div>
     ${fieldsHtml(rows)}
+    ${app.cards ? `<div class="row vst"><button class="link small" data-setst="studied" data-card="${esc(e.id)}">I know this</button><button class="link small" data-setst="revise" data-card="${esc(e.id)}">Needs revision</button>${cardState(e.id) !== 'new' ? `<button class="link small" data-setst="new" data-card="${esc(e.id)}">Not studied</button>` : ''}${e.custom ? `<span class="grow"></span><button class="link small" data-delword="${esc(e.id)}">Remove</button>` : ''}</div>` : ''}
   </article>`;
 }
 
 // ================================================================== shell: top bar, tabs, settings
 function setActiveNav() {
   const path = (location.hash || '#/').slice(1).split('?')[0];
-  const sect = path.startsWith('/attempt') || path.startsWith('/result') ? '/test' : path.startsWith('/study') ? '/learn' : path === '' ? '/' : path;
-  $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === sect));
+  const sect = path.startsWith('/attempt') || path.startsWith('/result') ? '/test' : path.startsWith('/study') ? '/learn' : path === '' ? '/' : path === '/library' || path === '/admin' ? '/library' : path;
+  $$('[data-nav]').forEach((a) => { const on = a.dataset.nav.split(' ').includes(sect); a.classList.toggle('active', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
 }
 function renderTop() {
   document.body.classList.toggle('authed', !!app.user);
@@ -317,7 +339,7 @@ async function signOut() {
   closeSheet();
   await api('POST', '/api/auth/logout').catch(() => {});
   try { if (window.google) google.accounts.id.disableAutoSelect(); } catch { /* ignore */ }
-  app.user = null; app.vocab = null; app.byId.clear(); app.dash = null;
+  app.user = null; app.vocab = null; app.byId.clear(); app.dash = null; app.cards = null; app.plan = null;
   location.hash = '#/';
   route();
 }
@@ -513,9 +535,10 @@ function histRow(h) {
     <span class="muted">${icon('right', 18)}</span></a>`;
 }
 
+const bookNote = (b) => { const p = local.get(`nw.page.${b}`, 0); return p ? `Continue on page ${p}` : 'Open your copy'; };
 async function renderHome() {
   view.innerHTML = loading('Loading your progress…');
-  const d = await ensureDash(true);
+  const [d, plan] = await Promise.all([ensureDash(true), import('./plan.js').then((m) => m.planCard()).catch(() => ({ html: '', wire: () => {} })), loadCards(true).catch(() => null)]);
   const goal = app.prefs.goal, today = app.today;
   const st = streakInfo(d.days), lv = levelInfo(d.xp);
   const first = (app.user.name || '').trim().split(/\s+/)[0] || 'there';
@@ -535,6 +558,8 @@ async function renderHome() {
       <p class="muted" style="margin:6px 0 0">${today >= goal ? `Daily goal reached. ${today} words today. Anything more is a bonus.` : today ? `${left} more word${left === 1 ? '' : 's'} to reach today’s goal.` : `Your daily goal is ${goal} words. One short round does it.`}</p></div>
       ${nx ? `<button class="btn primary" data-go-next>${icon('bolt', 18)} Continue · words ${nx.from}–${nx.to}</button>` : ''}</div>
     ${resume ? `<div class="stack">${resume}</div>` : ''}
+    ${plan.html}
+    <div class="areas-home">${[['kursbuch', 'book', 'Kursbuch', '#8b7cf6', bookNote('kb')], ['uebungsbuch', 'pen', 'Übungsbuch', '#22b8cf', bookNote('ub')], ['hoeren', 'ear', 'Hören', '#ff7a6b', 'Listening practice'], ['mistakes', 'loop', 'Mistakes', '#e0a100', 'Your permanent log']].map(([h, i, t, c, n]) => `<a class="ah" href="#/${h}" style="--a:${c}"><span class="ahi">${icon(i, 20)}</span><span><b>${t}</b><small>${n}</small></span></a>`).join('')}</div>
     <div class="home-grid stagger">
       <div class="card goal-card">
         <div class="ring grad-ring" data-p="${Math.min(100, Math.round((100 * today) / goal))}"><div><b data-count="${today}">0</b><small>of ${goal}</small></div></div>
@@ -579,6 +604,7 @@ async function renderHome() {
     <div class="section-head"><h2>Recent tests</h2>${d.history.length ? `<span class="muted">${d.testsCompleted} completed</span>` : ''}</div>
     ${d.history.length ? `<div class="hist">${d.history.slice(0, 6).map(histRow).join('')}</div>` : `<div class="card empty">${icon('test', 28)}<p>No tests yet. Your first round takes about five minutes.</p>${nx ? '<button class="btn primary" data-go-next>Start with words 1–30</button>' : ''}</div>`}
     ${d.history.length > 6 ? `<details class="custom"><summary>Show all ${d.history.length}</summary><div class="hist" style="margin-top:8px">${d.history.slice(6).map(histRow).join('')}</div></details>` : ''}`;
+  plan.wire(() => route({ keepScroll: true }));
   $$('[data-go-next]').forEach((b) => { b.onclick = () => startTest(nx, local.get('nw.mode', 'mc'), b); });
   animateIn();
 }
@@ -593,31 +619,47 @@ async function startTest(range, mode, btn) {
 }
 
 // ================================================================== learn (flip cards + list)
-const LS = { list: [], i: 0, flipped: false, shown: 60 };
-function renderLearn(params) {
-  let ch = Number(params.get('ch')) || null;
+const LS = { all: [], list: [], i: 0, flipped: false, shown: 60, filter: 'all', query: '' };
+const FILTERS = [['all', 'All'], ['new', 'Not studied'], ['studied', 'Studied'], ['revise', 'Needs revision'], ['mistakes', 'From my mistakes'], ['words', 'My words']];
+const fits = (e, f) => f === 'all' || (f === 'mistakes' ? !e.custom && app.cards.mistakes.includes(e.id) : cardState(e.id) === f);
+async function setCard(id, st) {
+  const key = String(id).startsWith('c:') ? id : `v:${id}`, at = new Date().toISOString();
+  app.cards.manual[key] = { status: st, at }; app.plan = null;
+  try { const r = await api('PUT', '/api/cards', { cards: [key], status: st }); app.cards.manual[key].at = r.at; } catch (e) { app.cards = null; toast(`Not saved: ${esc(e.message)}`); }
+}
+async function renderLearn(params) {
+  if (!app.cards) { view.innerHTML = loading('Loading your cards…'); }
+  await loadCards(true);
+  const whole = params.get('ch') === 'all', words = params.get('f') === 'words';
+  let ch = whole ? null : Number(params.get('ch')) || null;
   let from = Number(params.get('from')), to = Number(params.get('to'));
   if (ch) { const c = app.chapters.find((x) => x.chapter === ch); if (c) { from = c.first; to = c.last; } }
+  if (whole || words) { from = 1; to = app.vocab.length; }
   if (!from || !to) { const c = app.dash && app.dash.next ? chapterOf(app.dash.next.from) : app.chapters[0]; ch = c.chapter; from = c.first; to = c.last; }
   const r = resolveRange({ from, to }, app.vocab.length);
   if (!r.ok) { view.innerHTML = `<div class="note bad">${esc(r.error)}</div>`; return; }
   const c0 = chapterOf(r.from);
-  const isChapter = c0 && r.from === c0.first && r.to === c0.last;
+  const isChapter = !whole && !words && c0 && r.from === c0.first && r.to === c0.last;
   const mode = local.get('nw.learnView', 'cards');
   const native = langInfo(lang()).native;
+  LS.filter = FILTERS.some(([k]) => k === params.get('f')) ? params.get('f') : 'all';
+  LS.all = words ? app.cards.words.map(wordCard) : app.vocab.filter((v) => v.id >= r.from && v.id <= r.to);
+  const base = whole ? 'ch=all' : isChapter ? `ch=${c0.chapter}` : `from=${r.from}&to=${r.to}`, count = (f) => (f === 'words' ? app.cards.words.length : words ? (f === 'all' ? '' : '') : LS.all.filter((e) => fits(e, f)).length);
   view.innerHTML = `
-    <div class="section-head" style="margin-top:0"><div><span class="eyebrow" style="color:${chColor(c0.chapter)}">Learn · Kapitel ${c0.chapter}</span>
-      <h1>${isChapter ? esc(c0.title) : `Words ${r.from}–${r.to}`}</h1><p class="muted" style="margin:6px 0 0">${pad(r.from)}–${pad(r.to)} · ${r.count} words</p></div>
+    <div class="section-head" style="margin-top:0"><div><span class="eyebrow" style="color:${whole || words ? 'var(--primary)' : chColor(c0.chapter)}">Cards${whole || words ? '' : ` · Kapitel ${c0.chapter}`}</span>
+      <h1>${words ? 'My words' : whole ? 'All chapters' : isChapter ? esc(c0.title) : `Words ${r.from}–${r.to}`}</h1><p class="muted" style="margin:6px 0 0">${words ? 'Words you saved from your books' : `${pad(r.from)}–${pad(r.to)} · ${r.count} words`}</p></div>
       <div class="row"><div class="seg" id="lview"><button data-v="cards" class="${mode === 'cards' ? 'on' : ''}">${icon('learn', 15)} Cards</button><button data-v="list" class="${mode === 'list' ? 'on' : ''}">${icon('grid', 15)} List</button></div>
-        <a class="btn primary" href="#/test?${isChapter ? `ch=${c0.chapter}` : `from=${r.from}&to=${r.to}`}">${icon('test', 17)} Test these</a></div></div>
-    <div class="scroller" role="tablist" aria-label="Chapters">${app.chapters.map((c) => `<a class="tabchip ${isChapter && c.chapter === c0.chapter ? 'on' : ''}" style="--c:${chColor(c.chapter)}" href="#/learn?ch=${c.chapter}"><span class="dot" style="background:${chColor(c.chapter)}"></span> Kap. ${c.chapter}</a>`).join('')}</div>
+        ${whole || words ? '' : `<a class="btn primary" href="#/test?${isChapter ? `ch=${c0.chapter}` : `from=${r.from}&to=${r.to}`}">${icon('test', 17)} Test these</a>`}</div></div>
+    <div class="scroller" aria-label="Chapters"><a class="tabchip ${whole ? 'on' : ''}" href="#/learn?ch=all${LS.filter !== 'all' && !words ? `&f=${LS.filter}` : ''}">All</a>${app.chapters.map((c) => `<a class="tabchip ${isChapter && c.chapter === c0.chapter ? 'on' : ''}" style="--c:${chColor(c.chapter)}" href="#/learn?ch=${c.chapter}${LS.filter !== 'all' && !words ? `&f=${LS.filter}` : ''}"><span class="dot" style="background:${chColor(c.chapter)}"></span> Kap. ${c.chapter}</a>`).join('')}</div>
+    <div class="fbar" role="group" aria-label="Show cards">${FILTERS.map(([f, t]) => `<a class="fchip ${LS.filter === f ? 'on' : ''} f-${f}" ${LS.filter === f ? 'aria-current="true"' : ''} href="#/learn?${f === 'words' ? 'f=words' : `${base}${f === 'all' ? '' : `&f=${f}`}`}">${t} <b data-n="${f}">${count(f)}</b></a>`).join('')}</div>
+    <p class="small muted" style="margin:0 0 12px">A card counts as studied when you press “I know this” or answer it right in a test without peeking. Looking at it is not enough.</p>
     <div class="toolbar"><div class="search grow">${icon('search', 18)}<input type="search" id="lq" placeholder="Search all ${app.vocab.length.toLocaleString()} words in German, English or ${esc(native)}" aria-label="Search words"></div></div>
     <div id="lbody"></div>`;
-  LS.list = app.vocab.filter((v) => v.id >= r.from && v.id <= r.to);
-  LS.i = Math.min(Number(params.get('i')) || 0, LS.list.length - 1);
-  LS.flipped = false; LS.shown = 60;
-  const draw = () => (local.get('nw.learnView', 'cards') === 'cards' && !LS.query ? drawDeck() : drawList());
-  LS.query = '';
+  LS.list = LS.filter === 'all' || words ? LS.all : LS.all.filter((e) => fits(e, LS.filter)); // the session keeps its cards while their status changes
+  LS.i = Math.max(0, Math.min(Number(params.get('i')) || 0, LS.list.length - 1));
+  LS.flipped = false; LS.shown = 60; LS.query = '';
+  LS.counts = () => { $$('[data-n]').forEach((b) => { if (!words || b.dataset.n === 'words') b.textContent = count(b.dataset.n); }); };
+  const draw = LS.draw = () => (local.get('nw.learnView', 'cards') === 'cards' && !LS.query ? drawDeck() : drawList());
   $$('#lview button').forEach((b) => { b.onclick = () => { local.set('nw.learnView', b.dataset.v); $$('#lview button').forEach((x) => x.classList.toggle('on', x === b)); draw(); }; });
   $('#lq').oninput = (ev) => {
     const q = ev.target.value.trim().toLowerCase();
@@ -625,14 +667,19 @@ function renderLearn(params) {
     LS.shown = 60;
     draw();
   };
+  $('#lbody').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-setst]'), d = ev.target.closest('[data-delword]');
+    if (b && b.closest('.vcard')) { const y = scrollY; await Promise.resolve(setCard(b.dataset.card, b.dataset.setst)); drawList(); LS.counts(); window.scrollTo({ top: y, behavior: 'instant' }); }
+    if (d && confirm('Remove this word from your cards?')) { await api('DELETE', `/api/words/${encodeURIComponent(d.dataset.delword.slice(2))}`); app.cards = null; route({ keepScroll: true }); }
+  });
   draw();
-  if (!app.dash) ensureDash().then(draw).catch(() => {});
   app.keys = (ev) => {
     if (typing(ev) || LS.query || local.get('nw.learnView', 'cards') !== 'cards') return;
-    if (ev.key === ' ' || ev.key === 'Enter') { ev.preventDefault(); flip(); }
+    if (ev.key === ' ' || ev.key === 'Enter') { if (ev.target.closest && ev.target.closest('button, a') && ev.target.id !== 'flip') return; ev.preventDefault(); flip(); }
     else if (ev.key === 'ArrowRight') { ev.preventDefault(); move(1); }
     else if (ev.key === 'ArrowLeft') { ev.preventDefault(); move(-1); }
-    else if (ev.key.toLowerCase() === 'l') { const e = LS.list[LS.i]; if (e) listen(e); }
+    else if (ev.key === '1' || ev.key === '2') { ev.preventDefault(); rate(ev.key === '1' ? 'studied' : 'revise'); }
+    else if (ev.key.toLowerCase() === 'l') { const e = LS.list[LS.i]; if (e) { if (e.custom) speak(e.spoken); else listen(e); } }
   };
 }
 function flip() { LS.flipped = !LS.flipped; const f = $('#flip'); if (f) f.classList.toggle('flipped', LS.flipped); }
@@ -641,35 +688,47 @@ function move(d) {
   if (n < 0 || n >= LS.list.length) return;
   LS.i = n; LS.flipped = false; drawDeck();
 }
+/** The explicit learning action: decide about this card, then go on. */
+function rate(st) {
+  const e = LS.list[LS.i]; if (!e) return;
+  setCard(e.id, st); LS.counts();
+  if (st !== 'new' && LS.i < LS.list.length - 1) move(1); else drawDeck();
+}
 function drawDeck() {
   const e = LS.list[LS.i], L = lang();
-  if (!e) { $('#lbody').innerHTML = '<div class="card empty">No words here.</div>'; return; }
-  const st = status(e.id);
+  if (!e) {
+    const none = { new: ['Every card here is studied.', 'all'], studied: ['No studied cards here yet.', 'new'], revise: ['Nothing needs revision here.', 'new'], mistakes: ['No mistakes with these words. Tests you take are checked automatically.', 'all'], words: ['No saved words yet. In a book, tap a word and press + to save it.', 'all'] }[LS.filter] || ['No words here.', 'all'];
+    $('#lbody').innerHTML = `<div class="card empty">${icon('check', 28)}<p>${none[0]}</p></div>`; return;
+  }
+  const left = LS.list.filter((x) => cardState(x.id) === 'new').length, k = cardState(e.id);
   $('#lbody').innerHTML = `<div class="deck">
     <div class="bar" style="width:min(620px,100%)"><i style="width:${((100 * (LS.i + 1)) / LS.list.length).toFixed(1)}%"></i></div>
-    <div class="flip ${LS.flipped ? 'flipped' : ''}" id="flip" tabindex="0" role="button" aria-label="Flip card" style="--c:${chColor(e.chapter)}"><div class="flip-inner">
+    <div class="flip ${LS.flipped ? 'flipped' : ''}" id="flip" tabindex="0" role="button" aria-label="Flip card" style="--c:${chColor(e.chapter || 5)}"><div class="flip-inner">
       <div class="face front">
-        <div class="meta"><span class="num">${pad(e.id)}</span><span>${st ? `<span class="pill ${st === 'learned' ? 'good' : ''}">${st}</span> ` : ''}Kap. ${e.chapter} · S. ${e.page}</span></div>
+        <div class="meta"><span class="num">${e.custom ? 'My word' : pad(e.id)}</span><span>${statePill(e.id)} ${refText(e)}</span></div>
         <div class="de-big" lang="de">${deHtml(headword(e))}</div>
         ${fieldsHtml([sayRow(e), ...plRows(e)])}
-        <div class="hint"><button class="listen" data-listen="${e.id}" aria-label="Listen">${icon('vol')}</button><span>Say it, then tap the card to check.</span></div>
+        <div class="hint">${listenBtn(e)}<span>Say it, then tap the card to check.</span></div>
       </div>
       <div class="face back">
-        <div class="meta"><span class="num">${pad(e.id)}</span><span lang="${L}">${esc(langInfo(langOf(e, L)).native)}</span></div>
+        <div class="meta"><span class="num">${e.custom ? 'My word' : pad(e.id)}</span><span lang="${L}">${esc(langInfo(langOf(e, L)).native)}</span></div>
         <div class="mean-big">${mean(e, L)}</div>
-        ${fieldsHtml([...(L !== 'en' ? [['English', esc(e.en)]] : []), ['Use', esc(e.ctx), 'is-use'], exRow(e)])}
+        ${fieldsHtml([...(L !== 'en' ? [['English', esc(e.en)]] : []), ['Use', esc(e.ctx), 'is-use'], ...(e.ex ? [exRow(e)] : [])])}
       </div>
     </div></div>
+    <div class="rate" role="group" aria-label="How well do you know this card?"><button class="btn rate-no ${k === 'revise' ? 'is-on' : ''}" id="rno">${icon('loop', 17)} Needs revision</button><button class="btn rate-yes ${k === 'studied' ? 'is-on' : ''}" id="ryes">${icon('check', 17)} I know this</button></div>
     <div class="deck-nav">
       <button class="btn soft" id="dprev" ${LS.i === 0 ? 'disabled' : ''} aria-label="Previous card">${icon('left')}</button>
       <span class="count">${LS.i + 1} / ${LS.list.length}</span>
       <button class="btn soft" id="dflip">${icon('sync', 17)} Flip</button>
-      <button class="btn primary" id="dnext" ${LS.i === LS.list.length - 1 ? 'disabled' : ''} aria-label="Next card">${icon('right')}</button>
+      <button class="btn soft" id="dnext" ${LS.i === LS.list.length - 1 ? 'disabled' : ''} aria-label="Next card">${icon('right')}</button>
     </div>
-    <p class="keyhint">Space to flip · ← → to move · L to listen</p>
+    <p class="keyhint">${left} not studied yet in this set${k !== 'new' ? ' · <button class="link" id="rnew">set back to “not studied”</button>' : ''}<br>Space to flip · 1 I know this · 2 Needs revision · ← → to move · L to listen</p>
   </div>`;
   $('#flip').onclick = flip;
   $('#dflip').onclick = flip;
+  $('#ryes').onclick = () => rate('studied'); $('#rno').onclick = () => rate('revise');
+  const rn = $('#rnew'); if (rn) rn.onclick = () => rate('new');
   $('#dprev').onclick = () => move(-1);
   $('#dnext').onclick = () => move(1);
   // swipe on touch screens
@@ -1049,7 +1108,7 @@ function wireAttempt(q, e, s) {
     $$('#finish, #finish-top').forEach((b) => { b.disabled = true; });
     try {
       const done = await api('POST', `/api/attempts/${T.a.id}/finish`, { state: T.state });
-      T.dirty = false; T.a = null; T.justFinished = done.id; app.dash = null;
+      T.dirty = false; T.a = null; T.justFinished = done.id; app.dash = null; app.cards = null; app.plan = null;
       location.hash = `#/result/${done.id}`;
     } catch (err) {
       T.finishing = false;
@@ -1246,7 +1305,9 @@ function renderAdmin() {
   };
 }
 function renderMe() {
-  view.innerHTML = `<div class="section-head" style="margin-top:0"><div><span class="eyebrow">You</span><h1>Settings</h1></div></div><div class="card" id="mecard"></div>`;
+  view.innerHTML = `<div class="section-head" style="margin-top:0"><div><span class="eyebrow">More</span><h1>Everything else</h1></div></div>
+    <div class="areas-home">${[['uebungsbuch', 'pen', 'Übungsbuch', '#22b8cf', 'Workbook with checked answers'], ['test', 'test', 'Test', '#c8174f', 'Vocabulary tests'], ['mistakes', 'loop', 'Mistakes', '#e0a100', 'Your permanent log'], ['plan', 'calendar', 'Plan', '#27b88a', 'Daily tasks and calendar'], ['library', 'library', 'Library', '#f97316', 'Card PDFs to print']].map(([h, i, t, c, n]) => `<a class="ah" href="#/${h}" style="--a:${c}"><span class="ahi">${icon(i, 20)}</span><span><b>${t}</b><small>${n}</small></span></a>`).join('')}</div>
+    <div class="section-head"><h2>Settings</h2></div><div class="card" id="mecard"></div>`;
   const draw = () => { $('#mecard').innerHTML = settingsHtml(); wireSettings($('#mecard'), draw); };
   draw();
 }
@@ -1257,9 +1318,13 @@ function renderMissing() {
 }
 
 // ================================================================== router
+let bookMod = null;
 async function route(opts = {}) {
   clearTimeout(T.adv);
-  app.keys = null;
+  if (bookMod) bookMod.leaveBook();
+  app.keys = null; app.ctrlKeys = null;
+  stopSpeaking(); $('#dock')?.remove(); $('.we-pop')?.remove();
+  import('./timer.js').then((m) => { if (app.user && !app.timerOn) { app.timerOn = true; m.initTimer(); } m.showTimer(!!app.user); }).catch(() => {});
   closeSheet();
   stopDemo();
   renderTop();
@@ -1272,7 +1337,11 @@ async function route(opts = {}) {
     else if (path === '/me') renderMe();
     else if (app.vocabMissing || !app.vocab) renderMissing();
     else if (path === '/' || path === '') await renderHome();
-    else if (path === '/learn' || path === '/study') renderLearn(params);
+    else if (path === '/learn' || path === '/study') await renderLearn(params);
+    else if (path === '/kursbuch' || path === '/uebungsbuch') { bookMod ||= await import('./book.js'); await bookMod.renderBook(path === '/kursbuch' ? 'kb' : 'ub', params); }
+    else if (path === '/hoeren') await (await import('./listening.js')).renderListening(params);
+    else if (path === '/mistakes') await (await import('./mistakes.js')).renderMistakes(params);
+    else if (path === '/plan') await (await import('./plan.js')).renderPlan(params);
     else if (path === '/test') await renderSetup(params);
     else if (path === '/library') await renderLibrary();
     else if (path.startsWith('/attempt/')) await renderAttempt(path.split('/')[2]);
@@ -1287,9 +1356,12 @@ async function route(opts = {}) {
 window.addEventListener('hashchange', () => { if (T.dirty) saveNow(); route(); });
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && $('#sheet')) { closeSheet(); return; }
+  if ((ev.ctrlKey || ev.metaKey) && app.ctrlKeys) { app.ctrlKeys(ev); return; }
   if ($('#sheet') || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (app.keys) app.keys(ev);
 });
+
+export { $, $$, view, esc, icon, api, app, lang, langInfo, meaning, textIn, toast, xpPop, confetti, speak, stopSpeaking, listen, loading, local, calm, typing, fmtDate, dayKey, chColor, chapterOf, cardState, loadCards, route };
 
 (async function init() {
   applyTheme();

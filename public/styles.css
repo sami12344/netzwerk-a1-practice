@@ -109,7 +109,7 @@ h3 { font-size: 18px; letter-spacing: -.01em; }
 .btn .kbd { font-size: 11px; opacity: .7; border: 1px solid currentColor; border-radius: 5px; padding: 0 5px; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .grow { flex: 1; }
-.input, input[type=number], input[type=text], input[type=search], select, textarea { border: 1px solid var(--line-2); background: var(--surface); border-radius: 12px; padding: 10px 12px; min-height: 44px; width: 100%; }
+.input, input[type=number], input[type=text], input[type=search], input[type=date], select, textarea { border: 1px solid var(--line-2); background: var(--surface); border-radius: 12px; padding: 10px 12px; min-height: 44px; width: 100%; }
 input[type=number] { width: 110px; }
 textarea { min-height: 110px; resize: vertical; }
 input:focus, textarea:focus, select:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 4px rgba(240,81,122,.18); }
@@ -529,3 +529,31 @@ html, body { overflow-x: clip; }
 .fields .f + .f { border-top-color: var(--grid-line); }
 .fields dt { border-right-color: var(--grid-line); }
 .fields dt { overflow-wrap: normal; word-break: keep-all; }
+
+/* ------------------------------------------------------------------ site footer with maker credit */
+.site-foot { max-width: 1180px; margin: 24px auto 0; padding: 0 clamp(16px, 4vw, 32px) 28px; }
+.foot-card { position: relative; overflow: hidden; isolation: isolate; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 18px;
+  padding: 26px 28px 30px; border-radius: 26px; color: #fff; background: #110609; border: 1px solid rgba(255,255,255,.07); }
+.foot-card::before { content: ''; position: absolute; inset: -40%; z-index: -1; filter: blur(50px); opacity: .7;
+  background: radial-gradient(30% 45% at 12% 50%, #c8174f, transparent 70%), radial-gradient(28% 45% at 90% 60%, #ff7a3d, transparent 70%); }
+.foot-card::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 5px;
+  background: linear-gradient(90deg, #111 0 33.3%, #dd0000 33.3% 66.6%, #ffce00 66.6% 100%); }
+.foot-brand { display: flex; align-items: center; gap: 12px; }
+.foot-brand b { display: block; font-family: var(--display); font-size: 17px; }
+.foot-brand span:not(.mark) { color: rgba(255,255,255,.6); font-size: 13px; }
+.foot-maker { text-align: center; display: grid; gap: 2px; }
+.foot-kicker { font-size: 11px; font-weight: 800; letter-spacing: .22em; text-transform: uppercase; color: #ff8fb0; }
+.foot-name { font-family: var(--display); font-size: clamp(28px, 3.4vw, 38px); font-weight: 700; letter-spacing: -.02em; line-height: 1.1;
+  background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.foot-links { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.foot-ico { display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 14px; border-radius: 14px; color: #fff; font-weight: 600; font-size: 14px;
+  background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); transition: transform .15s var(--ease), background .2s, border-color .2s; }
+.foot-ico:hover { text-decoration: none; transform: translateY(-2px); background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.32); }
+.foot-ico svg { width: 18px; height: 18px; flex: none; }
+.foot-fine { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 14px 6px 0; color: var(--muted); font-size: 12.5px; }
+@media (max-width: 860px) {
+  .foot-card { grid-template-columns: 1fr; justify-items: center; text-align: center; }
+  .foot-links { justify-content: center; }
+}
+@media (max-width: 760px) { body.authed .site-foot { padding-bottom: 110px; } }
+@media (max-width: 420px) { .foot-ico span { display: none; } .foot-ico { width: 44px; padding: 0; justify-content: center; } }

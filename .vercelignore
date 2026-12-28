@@ -2,6 +2,6 @@ data/*.db
 data/*.db-*
 data/vocab.json
 test/
-scripts/
+scripts/build-dataset/
 docs/
 .env
