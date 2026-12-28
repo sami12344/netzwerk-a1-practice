@@ -31,6 +31,7 @@
 **Kursbuch**
 - The page looks as printed. Tap or hover a word for its meaning in that sentence; words that belong together (*stehe … auf*, *zum Beispiel*) are explained together.
 - The panel beside the page lists the words sentence by sentence and scrolls with you. One tap saves a word to your cards.
+- **Read aloud** (in both books): a German voice reads sentence by sentence, marks where it is and turns the pages by itself. Pause and go on at any time, change the speed, or start from any word you tap.
 - Audio buttons sit beside the listening exercises.
 
 **Übungsbuch**
@@ -58,7 +59,7 @@ Light and dark theme, phone, tablet and desktop, keyboard control, and reduced m
 ## Copyright and privacy
 
 - **This repository contains no textbook pages, exercises, recordings or glossary data.** *Netzwerk neu* is © Ernst Klett Sprachen GmbH; this is an independent study project and is not affiliated with or endorsed by the publisher.
-- PDFs and recordings you open stay in your browser. They are never uploaded.
+- PDFs and recordings you open stay in your browser. They are never uploaded. Spoken German comes from a voice of the browser or device; without one, the sentence being read is requested from Google Translate's speech service.
 - The site owner can attach their own copy of the two books. It is stored in the site's private database and opens only for the owner and the Google addresses the owner lists; the server refuses everybody else.
 - Progress is stored per account. Details are in the [privacy policy](https://netzwerk-a1-practice.vercel.app/privacy.html).
 
@@ -82,7 +83,7 @@ The word list is not part of the repository; [data/README.md](data/README.md) de
 | Part | Technology |
 |---|---|
 | Frontend | Plain HTML, CSS and JavaScript modules, no framework |
-| Books | [PDF.js](https://mozilla.github.io/pdf.js/) and [Tesseract.js](https://tesseract.projectnaptha.com/), self-hosted; page analysis in `public/pagescan.js` and `layout.js` |
+| Books | [PDF.js](https://mozilla.github.io/pdf.js/) and [Tesseract.js](https://tesseract.projectnaptha.com/), self-hosted; page analysis in `public/pagescan.js` and `layout.js`, reading aloud in `voice.js` |
 | Word meanings | `public/lexicon*.js`: finds the base form, separable verbs and compounds, then picks the meaning that fits the sentence |
 | Search pages | 12 grammar guides, a Bengali page, sitemap and structured data, generated from `content/` by `npm run pages` |
 | Shared rules | Test, grading, planning and timer rules are plain modules that are unit-tested outside the browser |

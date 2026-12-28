@@ -6,6 +6,7 @@ import { buildPage, mergePasses, BOOKS, chapterOfPage, partOfPage, partLabel } f
 import { lexicon, entryHtml, tipHtml, mergeAI, saveWord, tone, meant } from './explain.js';
 import { compareAnswer, parseKey } from './grade.js';
 import { Ink, COLORS } from './ink.js';
+import { Reader, script, germanVoices, pickVoice } from './voice.js';
 
 const R = { revs: {}, book: null, file: null, pdf: null, page: 0, zoom: 1, mode: 'read', tab: 'words', data: null,  units: [], ai: {}, sel: null, saveT: null, seq: 0, subs: [], doneAt: null, status: { enabled: false } };
 const B = () => BOOKS[R.book];
@@ -54,7 +55,7 @@ export async function renderBook(bookId, params) {
   shell();
   await show(Math.min(Math.max(want, 1), R.pdf.numPages), params.get('w') ? Number(params.get('w')) : null, params.get('ex'));
 }
-export function leaveBook() { document.body.classList.remove('reading'); if (R.dirty) save(); clearTimeout(R.saveT); hideTip(); cancelBackground(); R.page = 0; app.bookKeys = null; }
+export function leaveBook() { V.stop(); document.body.classList.remove('reading'); if (R.dirty) save(); clearTimeout(R.saveT); hideTip(); cancelBackground(); R.page = 0; app.bookKeys = null; }
 
 function intro(error = '') {
   const o = BOOKS[R.book === 'kb' ? 'ub' : 'kb'];
@@ -108,6 +109,15 @@ function shell() {
         <div class="rtabs"><div class="seg small-seg" role="tablist"><button role="tab" data-tab="words" class="on" aria-selected="true">${icon('learn', 15)} Words</button><button role="tab" data-tab="ex" aria-selected="false">${icon('check', 15)} Exercises <span id="exn"></span></button></div><span class="grow"></span><button class="ib" id="pmenu" aria-label="Book options" aria-haspopup="true">${icon('settings', 17)}</button></div>
         <div class="pbody" id="pbody"></div>
       </aside>
+      <div class="voice" id="voice"><button class="btn vgo" id="vgo">${icon('vol', 19)} Read aloud</button>
+        <div class="vbar" id="vbar" role="group" aria-label="Reading voice" hidden>
+          <button class="ib" id="vprev" aria-label="Sentence before" title="Sentence before">${icon('left', 20)}</button><button class="vplay" id="vplay"></button><button class="ib" id="vnext" aria-label="Next sentence" title="Next sentence">${icon('right', 20)}</button>
+          <span class="vpos" id="vpos"></span>
+          <select id="vrate" aria-label="Reading speed" title="Reading speed">${RATES.map(([r, n]) => `<option value="${r}" ${r === V.rate ? 'selected' : ''}>${n}</option>`).join('')}</select>
+          <select id="vwho" aria-label="Voice" title="Voice" hidden></select>
+          <button class="ib" id="vx" aria-label="Stop reading aloud" title="Stop">${icon('x', 18)}</button>
+          <button class="btn small vhere" id="vhere" hidden>${icon('play', 14)} Read from the word I tapped</button>
+        </div></div>
     </div><div class="stamp-tip" id="tip" role="tooltip" hidden></div></div>`;
   R.ink = new Ink($('#ink'), [], (s) => { R.data.ink = s; touch(); });
   $('#pprev').onclick = () => show(R.page - 1); $('#pnext').onclick = () => show(R.page + 1);
@@ -120,9 +130,10 @@ function shell() {
   $('#pdone').onclick = finishPage; $('#pmenu').onclick = options;
   $$('[data-tab]').forEach((b) => { b.onclick = () => { tab(b.dataset.tab); }; });
   $('#grab').onclick = () => sheet(!$('#rpanel').classList.contains('up'));
-  wireWords();
+  wireWords(); wireVoice();
   app.keys = (ev) => {
     if (typing(ev)) return;
+    if (ev.key === ' ' && V.state !== 'off' && !ev.target.closest?.('button, select, a, [data-entry]')) { ev.preventDefault(); V.toggle(); return; }
     if (ev.key === 'PageDown' || (ev.key === 'ArrowRight' && document.activeElement !== $('#wlayer'))) { ev.preventDefault(); show(R.page + 1); } else if (ev.key === 'PageUp' || (ev.key === 'ArrowLeft' && document.activeElement !== $('#wlayer'))) { ev.preventDefault(); show(R.page - 1); }
   };
   app.ctrlKeys = (ev) => { if (R.mode === 'draw' && ev.key.toLowerCase() === 'z') { ev.preventDefault(); if (ev.shiftKey) R.ink.redo(); else R.ink.undo(); } };
@@ -162,8 +173,9 @@ function fitted() { size(); const r = $('#sheetp').getBoundingClientRect(); R.in
 // ================================================================== one page
 export async function show(p, word = null, ex = null) {
   if (!Number.isInteger(p) || p < 1 - (R.file.offset ?? 0) || pdfPage(p) > R.pdf.numPages || pdfPage(p) < 1) { const i = $('#pno'); if (i) i.value = R.page; return; }
-  if (R.dirty) await save();
-  const seq = ++R.seq; R.page = p; R.sel = null; R.units = []; R.pg = null; R.open = null; hideTip();
+  const seq = ++R.seq; V.hush(); if (R.dirty) await save();
+  if (seq !== R.seq) return;
+  R.page = p; R.sel = null; R.units = []; R.pg = null; R.open = null; hideTip(); V.load([]); // reading goes on by itself once the words of the new page are there
   local.set(`nw.page.${R.book}`, p); history.replaceState(null, '', `#/${route(R.book)}?p=${p}`);
   $('#pno').value = p; const part = B().parts.filter(([, a]) => a <= p).at(-1); $('#pch').value = part ? part[1] : B().parts[0][1];
   $('#wlayer').innerHTML = ''; $('#flayer').innerHTML = ''; $('#pload').hidden = false; $('#pbody').innerHTML = loading('Reading this page…'); $('#exn').textContent = ''; $('#rsave').textContent = ''; $('#pscroll').scrollTop = 0; $('#pscroll').scrollLeft = 0;
@@ -180,11 +192,12 @@ export async function show(p, word = null, ex = null) {
     const raw = await textOf(pdfPage(p));
     await saved;
     if (seq !== R.seq) return;
-    analyse(raw);
+    analyse(raw); voicePage();
     if (word != null && R.pg.words[word]) select(R.units.findIndex((u) => u.w.includes(word)), true);
     if (ex) { tab('ex'); openEx(ex); }
   } catch (e) {
     if (seq !== R.seq || e.message === 'cancelled') return;
+    V.pause();
     $('#pbody').innerHTML = `<div class="note bad">The text of this page could not be read (${esc(e.message)}). You can still read, type and draw on it.</div><button class="btn soft small" id="again">Try again</button>`; $('#again').onclick = () => show(p);
   }
   for (const n of [p + 1, p + 2]) if (pdfPage(n) <= R.pdf.numPages) { textOf(pdfPage(n), false).catch(() => {}); if (pack()) packPicture(pdfPage(n)).catch(() => {}); }
@@ -196,6 +209,7 @@ function analyse(raw) {
   const list = (raw.extra && raw.extra.length ? mergePasses(raw.raw, raw.extra, L.known) : raw.raw).map((w) => { const f = fixes.find((x) => Math.abs(x.x - w.box.x) < 0.004 && Math.abs(x.y - w.box.y) < 0.004); return f ? { ...w, text: f.t, conf: 100, k: undefined } : w; });
   R.pg = buildPage({ raw: list, marks: raw.marks, tracks: raw.tracks, fields: raw.fields, known: L.known, aspect: raw.aspect });
   anchorFields(); units(); drawWords(); drawFields(); drawPanel();
+  if (V.items.length) { const i = V.i; voiceLines(); V.load(V.lines, i); } // a corrected word is read correctly at once
 }
 function units() {
   const L = lexicon(); R.units = [];
@@ -260,13 +274,66 @@ function glide(el, top) { const d = top - el.scrollTop; if (calm()) { el.scrollT
 function select(id, fromPage, keyboard) {
   $$('.w.on').forEach((x) => x.classList.remove('on')); $$('.we.on, .sent.on').forEach((x) => x.classList.remove('on'));
   R.sel = id == null || id < 0 ? null : id;
-  const u = R.units[R.sel]; if (!u) return;
+  const u = R.units[R.sel]; hereButton(); if (!u) return;
   if (R.tab !== 'words') { R.tab = 'words'; $$('[data-tab]').forEach((b) => { const on = b.dataset.tab === 'words'; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); }); drawPanel(); }
   const boxes = u.w.map((i) => $(`.w[data-w="${i}"]`)).filter(Boolean); boxes.forEach((x) => x.classList.add('on'));
   const e = $(`[data-entry="${u.id}"]`), how = calm() ? 'auto' : 'smooth';
   if (e) { e.classList.add('on'); e.closest('.sent')?.classList.add('on'); if (innerWidth <= 900 && fromPage) sheet(true); glide($('#pbody'), e.offsetTop - $('#pbody').offsetTop - $('#pbody').clientHeight * 0.28); }
   if ((!fromPage || keyboard) && boxes[0]) { const s = $('#pscroll'), r = boxes[0].getBoundingClientRect(), q = s.getBoundingClientRect(); if (r.top < q.top + 40 || r.bottom > q.bottom - 60 || r.left < q.left || r.right > q.right) s.scrollTo({ top: s.scrollTop + r.top - q.top - q.height / 3, left: s.scrollLeft + r.left - q.left - q.width / 3, behavior: how }); }
   if (keyboard && boxes[0]) { tip(boxes[0]); const l = $('#wlayer'); l.setAttribute('aria-label', `${u.printed}: ${u.a ? `${meant(u).en}; ${meant(u).bn}` : 'no entry yet'}`); }
+}
+
+// ================================================================== reading aloud
+const RATES = [[0.6, 'Very slow'], [0.8, 'Slow'], [1, 'Normal'], [1.2, 'Fast']];
+const V = new Reader({ state: voiceState, line: voiceLine, word: (i) => { $$('.w.now').forEach((x) => x.classList.remove('now')); $(`.w[data-w="${i}"]`)?.classList.add('now'); }, end: voiceEnd, error: (m) => toast(esc(m), 6000) });
+V.rate = RATES.some(([r]) => r === local.get('nw.rate', 1)) ? local.get('nw.rate', 1) : 1;
+document.addEventListener('nw:sound', () => V.pause());
+document.addEventListener('visibilitychange', () => { if (!document.hidden && V.state === 'play') awake(true); });
+function wireVoice() {
+  germanVoices(); // the browser loads its voices when it is first asked
+  $('#vgo').onclick = () => { if (!R.pg) return; voiceLines(); if (!V.lines.length) { V.set('play'); voiceEnd(); return; } V.load(V.lines, Math.max(0, lineOf(R.sel))); V.play(); $('#vplay').focus({ preventScroll: true }); };
+  $('#vplay').onclick = () => V.toggle(); $('#vx').onclick = () => { V.stop(); $('#vgo').focus({ preventScroll: true }); };
+  $('#vprev').onclick = () => V.jump(V.i - 1); $('#vnext').onclick = () => { if (V.i + 1 < V.items.length) V.jump(V.i + 1); else show(R.page + 1); };
+  $('#vrate').onchange = (ev) => { V.speed(Number(ev.target.value)); local.set('nw.rate', V.rate); };
+  $('#vwho').onchange = (ev) => { local.set('nw.voice', { name: ev.target.value }); if (V.state === 'play') V.play(); };
+  $('#vhere').onclick = () => { const i = lineOf(R.sel); if (i >= 0) { V.jump(i); V.play(); } };
+}
+function voiceLines() { V.lines = script(R.pg, { book: R.book, page: R.page, aspect: R.raw.aspect }); }
+const lineOf = (sel) => { const u = R.units[sel]; return u && V.lines ? V.lines.findIndex((s) => s.words.includes(u.w[0])) : -1; };
+/** The words of a new page are known: go on reading there, or wait there if the learner had paused. */
+function voicePage() {
+  if (V.state === 'off') return;
+  voiceLines(); if (V.lines.length) V.load(V.lines); else if (V.state === 'play') voiceEnd(); else $('#vpos').textContent = 'Nothing to read here';
+}
+function voiceEnd() {
+  if (R.page === B().last || pdfPage(R.page + 1) > R.pdf.numPages) { V.pause(); V.place(0); toast('The last page is finished.'); return; }
+  show(R.page + 1);
+}
+function voiceState(s) {
+  const b = $('#vplay'); if (!b) return;
+  $('#vgo').hidden = s !== 'off'; $('#vbar').hidden = s === 'off'; $('#reader').classList.toggle('aloud', s === 'play');
+  b.innerHTML = icon(s === 'play' ? 'pause' : 'play', 24); b.setAttribute('aria-label', s === 'play' ? 'Pause' : 'Go on reading'); b.title = s === 'play' ? 'Pause (space bar)' : 'Go on reading (space bar)';
+  if (s === 'off') $$('.w.say, .w.now, .sent.saying').forEach((x) => x.classList.remove('say', 'now', 'saying'));
+  const all = germanVoices(), w = $('#vwho'); w.hidden = all.length < 2;
+  if (!w.hidden && w.options.length !== all.length) w.innerHTML = all.map((v) => `<option value="${esc(v.name)}" ${v === pickVoice() ? 'selected' : ''}>${esc(v.name.replace(/^Microsoft |\(.*\)|- German.*$| Online/g, '').trim() || v.name)}</option>`).join('');
+  awake(s === 'play'); hereButton();
+}
+/** Marks the sentence that is being read, on the page and in the word list, and keeps it in view. */
+function voiceLine(i) {
+  $$('.w.say, .w.now, .sent.saying').forEach((x) => x.classList.remove('say', 'now', 'saying'));
+  const s = V.items[i], pos = $('#vpos'); if (!pos) return;
+  pos.innerHTML = s ? `<b>Page ${R.page}</b> <span class="muted">${i + 1} of ${V.items.length}</span>` : `<b>Page ${R.page}</b>`; hereButton(); if (!s) return;
+  const on = s.words.map((k) => $(`.w[data-w="${k}"]`)).filter(Boolean); on.forEach((x) => x.classList.add('say')); if (!on.length) return;
+  const box = $('#pscroll'), q = box.getBoundingClientRect(), r = on[0].getBoundingClientRect(), up = innerWidth <= 900 && $('#rpanel').classList.contains('up'), foot = up ? q.height * 0.62 + 70 : innerWidth <= 900 ? 150 : 90;
+  if (r.top < q.top + 30 || r.bottom > q.bottom - foot || r.left < q.left || r.left > q.right - 40) box.scrollTo({ top: box.scrollTop + r.top - q.top - (q.height - foot) * 0.25, left: R.zoom > 1 ? box.scrollLeft + r.left - q.left - 24 : 0, behavior: calm() ? 'auto' : 'smooth' });
+  if (R.tab !== 'words' || !R.pg) return;
+  const u = R.units[R.byWord.get(s.words.find((k) => R.byWord.has(k)))], e = u && $(`.sent[data-s="${u.s}"]`); if (!e) return;
+  e.classList.add('saying'); if (R.sel == null) glide($('#pbody'), e.offsetTop - $('#pbody').offsetTop - 14); // a word the learner is looking at stays where it is
+}
+function hereButton() { const b = $('#vhere'); if (!b) return; const i = V.state === 'off' ? -1 : lineOf(R.sel); b.hidden = i < 0 || i === V.i; }
+/** Keeps the screen on while reading: phones go silent when they lock. */
+async function awake(on) {
+  try { if (on && !R.lock) { R.lock = await navigator.wakeLock?.request('screen'); R.lock?.addEventListener('release', () => { R.lock = null; }); if (V.state !== 'play') awake(false); } else if (!on && R.lock) { const l = R.lock; R.lock = null; await l.release(); } } catch { R.lock = null; }
 }
 
 // ================================================================== panel: explanations
@@ -511,6 +578,7 @@ function options() {
   };
 }
 async function audio(id) {
+  V.pause();
   const e = R.pg.exercises.find((x) => x.id === id), { openTrack } = await import('./listening.js');
   openTrack({ book: R.book, page: R.page, chapter: chapterOfPage(R.book, R.page), exercise: id, title: e ? e.title : '', tracks: e ? e.tracks : [], text: e ? R.pg.sentences.filter((s) => R.pg.exercises[s.ex] === e).map((s) => s.text) : [] });
 }

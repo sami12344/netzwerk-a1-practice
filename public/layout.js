@@ -78,8 +78,11 @@ export function cleanWords(raw, known = () => false) {
 
 const med = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)] || 0; };
 
-/** Splits OCR lines at wide gaps (columns), then chains lines that stand under each other into paragraphs. */
-export function paragraphs(words, aspect = 1.4) {
+/**
+ * Splits OCR lines at wide gaps (columns), then chains lines that stand under each other into paragraphs.
+ * With `lines` (the printed lines to write on), a gap that is a blank to fill in does not split the line; the word after it is added to `blanks`.
+ */
+export function paragraphs(words, aspect = 1.4, rules = null, blanks = new Set()) {
   const lines = new Map();
   for (const w of words) { if (!lines.has(w.line)) lines.set(w.line, []); lines.get(w.line).push(w); }
   const segs = [];
@@ -93,6 +96,18 @@ export function paragraphs(words, aspect = 1.4) {
     }
   }
   const box = (ws) => { const x = Math.min(...ws.map((w) => w.box.x)), y = Math.min(...ws.map((w) => w.box.y)); return { x, y, w: Math.max(...ws.map((w) => w.box.x + w.box.w)) - x, h: Math.max(...ws.map((w) => w.box.y + w.box.h)) - y }; };
+  if (rules) for (let again = true; again;) {
+    again = false;
+    for (const l of segs) {
+      const p = box(l), right = p.x + p.w, near = segs.filter((r) => { const q = box(r); return r !== l && q.x >= right - 0.004 && Math.min(p.y + p.h, q.y + q.h) - Math.max(p.y, q.y) > Math.min(p.h, q.h) * 0.6; }).sort((r, q) => box(r).x - box(q).x)[0];
+      if (!near || near[0].bullet || /^(\d{1,2}[.)]|[A-Ha-h][.)]?)$/.test(near[0].t)) continue;
+      const q = box(near), last = l.at(-1).box, first = near[0].box, y = Math.max(last.y, first.y), y2 = Math.min(last.y + last.h, first.y + first.h);
+      if (y2 <= y) continue;
+      const drawn = rules.reduce((n, f) => n + (f.y < y2 + 0.004 && f.y + f.h > y ? Math.max(0, Math.min(f.x + f.w, q.x) - Math.max(f.x, right)) : 0), 0);
+      if (drawn < (q.x - right) * 0.55 || drawn < 0.02) continue;
+      blanks.add(near[0].i); l.push(...near); segs.splice(segs.indexOf(near), 1); again = true; break;
+    }
+  }
   const items = segs.map((ws) => ({ ws, box: box(ws), h: med(ws.map((w) => w.box.h)) })).sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
   const chains = [];
   for (const s of items) {

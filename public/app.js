@@ -2,6 +2,7 @@ import {
   resolveRange, blocks, nextRange, evaluate, headword, pad, MODE_LABEL, TOTAL_ENTRIES, LANGS, availableLangs, meaning, isRtl, whyWrong,
 } from './engine.js';
 import { BOOKS, partOfPage, partLabel } from './layout.js';
+import { pickVoice, spokenUrl } from './voice.js';
 
 // ================================================================== basics
 const $ = (s, r = document) => r.querySelector(s);
@@ -116,15 +117,17 @@ let speakAudio = null;
 function stopSpeaking() { try { speechSynthesis.cancel(); } catch { /* unsupported */ } if (speakAudio) { speakAudio.pause(); speakAudio = null; } }
 /** German speech: a German voice of this device if there is one, otherwise spoken audio from Google Translate. */
 function speak(text, rate = 0.92) {
+  document.dispatchEvent(new Event('nw:sound')); // the reading voice of the book makes room
   stopSpeaking();
-  const voices = 'speechSynthesis' in window ? speechSynthesis.getVoices().filter((x) => /^de/i.test(x.lang || '')) : [];
-  const own = () => { if (!('speechSynthesis' in window)) return; const u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE'; u.rate = rate; if (voices.length) u.voice = voices.find((v) => /natural|online|google|premium/i.test(v.name)) || voices[0]; speechSynthesis.speak(u); };
-  if (voices.length || text.length > 190) { own(); return; }
-  const a = new Audio(`https://translate.google.com/translate_tts?ie=UTF-8&tl=de&client=tw-ob&q=${encodeURIComponent(text)}`); speakAudio = a; a.playbackRate = rate < 0.8 ? 0.75 : 1; a.preservesPitch = true;
+  const voice = pickVoice();
+  const own = () => { if (!('speechSynthesis' in window)) return; const u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE'; u.rate = rate; if (voice) u.voice = voice; speechSynthesis.speak(u); };
+  if (voice || text.length > 190) { own(); return; }
+  const a = new Audio(spokenUrl(text)); speakAudio = a; a.playbackRate = rate < 0.8 ? 0.75 : 1; a.preservesPitch = true;
   let fell = false; const fb = () => { if (!fell && speakAudio === a) { fell = true; own(); } }; a.addEventListener('error', fb); a.play().catch(fb);
 }
 function listen(entry) {
   if (!entry.audio) { speak(entry.spoken); return; }
+  document.dispatchEvent(new Event('nw:sound'));
   const a = new Audio(entry.audio);
   let fell = false;
   const fallback = () => { if (!fell) { fell = true; speak(entry.spoken); } };
