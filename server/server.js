@@ -354,7 +354,10 @@ export async function createApp(opts = {}) {
 
   app.get(['/healthz', '/api/healthz'], wrap(async (req, res) => res.json({ ok: true, storage: store.kind, vocabLoaded: !!(await getVocab()) })));
   app.use(express.static(path.join(ROOT, 'public'), { extensions: ['html'], maxAge: PROD ? '1h' : 0 }));
-  app.get(/^\/(?!api\/).*/, (req, res) => res.status(404).sendFile(path.join(ROOT, 'public', '404.html'))); // the app itself lives at / and uses #/ addresses
+  // The app itself lives at / and uses #/ addresses. On Vercel, vercel.json sends every address without a file here, so search engines get a real 404.
+  let notFound = '<!doctype html><title>Page not found</title><p>Page not found. <a href="/">Netzwerk A1</a></p>';
+  try { notFound = fs.readFileSync(path.join(ROOT, 'public', '404.html'), 'utf8'); } catch { /* the short text above is enough */ }
+  app.get(/^\/(?!api\/).*/, (req, res) => res.status(404).type('html').send(notFound));
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {

@@ -449,6 +449,11 @@ describe('public pages', () => {
     }
     assert.equal(titles.size, all.length);
   });
+  test('on Vercel, addresses without a file reach the server, which answers 404', () => {
+    const v = JSON.parse(fs.readFileSync(path.join(root, 'vercel.json'), 'utf8'));
+    assert.deepEqual(v.rewrites.at(-1), { source: '/(.*)', destination: '/api/index' }, 'the catch-all comes last');
+    assert.equal(v.functions['api/index.js'].includeFiles, 'public/404.html');
+  });
   test('no link on a public page leads nowhere', () => {
     for (const f of [...all, '404.html']) for (const [, href] of html(f).matchAll(/(?:href|src)="(\/[^"#?]*)/g)) {
       const p = path.join(pub, href.endsWith('/') ? `${href}index.html` : href);

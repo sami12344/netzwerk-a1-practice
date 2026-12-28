@@ -6,10 +6,11 @@
   "outputDirectory": "public",
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index" },
-    { "source": "/healthz", "destination": "/api/index" }
+    { "source": "/healthz", "destination": "/api/index" },
+    { "source": "/(.*)", "destination": "/api/index" }
   ],
   "functions": {
-    "api/index.js": { "maxDuration": 60 }
+    "api/index.js": { "maxDuration": 60, "includeFiles": "public/404.html" }
   },
   "headers": [
     {
