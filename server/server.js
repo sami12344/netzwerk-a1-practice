@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { OAuth2Client } from 'google-auth-library';
 import { openStore } from './store.js';
 import { studyRoutes } from './study.js';
+import { bookFiles } from './books.js';
 import { buildTest, mergeState, score, progress, resolveRange, MODES, LANG_CODES, availableLangs } from '../public/engine.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -348,11 +349,12 @@ export async function createApp(opts = {}) {
       learnedRule: 'An entry is learned after two correct unaided answers on two different completed tests. Writing counts only when the sentence was committed before the answer was shown and self-checked 3/3.' });
   }));
 
+  bookFiles(app, { store, requireUser, isAdmin, wrap, now, env, dir: PROD ? null : opts.booksDir !== undefined ? opts.booksDir : path.join(ROOT, 'data', 'books'), localTest: DEV_LOGIN });
   studyRoutes(app, { store, requireUser, requireVocab, wrap, now, env, getVocab, aiClient: opts.aiClient });
 
   app.get(['/healthz', '/api/healthz'], wrap(async (req, res) => res.json({ ok: true, storage: store.kind, vocabLoaded: !!(await getVocab()) })));
   app.use(express.static(path.join(ROOT, 'public'), { extensions: ['html'], maxAge: PROD ? '1h' : 0 }));
-  app.get(/^\/(?!api\/).*/, (req, res) => res.sendFile(path.join(ROOT, 'public', 'index.html')));
+  app.get(/^\/(?!api\/).*/, (req, res) => res.status(404).sendFile(path.join(ROOT, 'public', '404.html'))); // the app itself lives at / and uses #/ addresses
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {

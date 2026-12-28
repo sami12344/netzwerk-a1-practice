@@ -13,6 +13,8 @@ export const head = (a) => `${a.article && a.pos === 'noun' ? `<b class="art-${(
 export const pluralText = (a) => (a.pos !== 'noun' ? '' : a.number === 'Pl' || a.number === 'only plural' ? 'only plural' : a.plural ? a.plural : a.number === 'Sg' || a.number === 'only singular' ? 'no usual plural' : 'plural not in the dictionary');
 /** Meaning in the learner's own language (Bengali is always shown too, as asked for the books). */
 export const native = (a) => { const l = lang(); return l !== 'en' && l !== 'bn' && a.m && a.m[l] ? { code: l, text: a.m[l] } : { code: 'bn', text: a.bn }; };
+/** What the word means at this very place ("vor zwei Jahren": ago). Without a special case that is its general meaning. */
+export const meant = (u) => { const a = u.a, h = u.here, n = native(a); return { en: (h && h.en) || a.en, n: h && h.bn && n.code === 'bn' ? { code: 'bn', text: h.bn } : n, bn: (h && h.bn) || a.bn, special: !!h && h.en !== a.en }; };
 
 /** Merges what the AI said about a sentence into the dictionary result: the contextual meaning wins, sounds come from the rules. */
 export function mergeAI(units, words, tokens) {
@@ -31,39 +33,41 @@ export function mergeAI(units, words, tokens) {
   return out.sort((a, b) => a.at[0] - b.at[0]);
 }
 
-/** One vocabulary entry. id links it to its word on the page. */
-export function entryHtml(u, printed, id, { unsure = false } = {}) {
-  const a = u.a;
+/**
+ * One vocabulary entry. id links it to its word on the page.
+ * The row shows what is needed while reading: word, base form with article and plural, meaning. The rest opens when the word is chosen.
+ */
+export function entryHtml(u, printed, id, { unsure = false, open = false } = {}) {
+  const a = u.a, say = printed.replace(/ … /g, ' '), listenB = `<button class="listen tiny" data-say="${esc(say)}" aria-label="Listen: ${esc(printed)}">${icon('vol')}</button>`;
+  const sound = `<div><dt>Say</dt><dd>${esc(sayEnglish(say))} <span lang="bn">${esc(sayBengali(say))}</span></dd></div>`, fixB = `<button class="link" data-fix="${id}">Correct the text</button>`;
   if (!a) {
-    return `<div class="we t-x" data-entry="${id}" tabindex="0"><div class="we-h"><span class="we-p" lang="de">${esc(printed)}</span><span class="we-pos">not in the dictionary</span><span class="grow"></span><button class="listen tiny" data-say="${esc(printed)}" aria-label="Listen: ${esc(printed)}">${icon('vol')}</button></div>
-      <div class="we-n">${unsure ? 'This word was not read clearly from the scan. ' : 'Probably a name, an abbreviation or part of a word. '}<button class="link" data-fix="${id}">Correct the text</button></div>
-      <div class="we-s">${esc(sayEnglish(printed))} · <span lang="bn">${esc(sayBengali(printed))}</span></div></div>`;
+    return `<div class="we t-x ${open ? 'on' : ''}" data-entry="${id}" tabindex="0"><div class="we-r"><div class="we-w"><span class="we-p" lang="de">${esc(printed)}</span></div><div class="we-m"><span class="we-e">${unsure ? 'not read clearly' : 'no entry yet'}</span></div><div class="we-x">${listenB}</div></div>
+      <dl class="we-t">${sound}</dl><div class="we-n">${unsure ? 'This word was not read clearly from the scan.' : 'This site has no meaning for this word yet. If the page says something else, you can fix it.'} ${fixB}</div></div>`;
   }
-  const n = native(a), note = u.noteAI || formNote(u), [pe, pb] = posLabel(a.pos === 'adv' ? 'adj' : a.pos), same = printed.replace(/[^\p{L}]/gu, '').toLowerCase() === a.lemma.replace(/[^\p{L}]/gu, '').toLowerCase();
-  return `<div class="we t-${tone(a)}" data-entry="${id}" tabindex="0">
-    <div class="we-h"><span class="we-p" lang="de">${esc(printed)}</span><span class="we-pos" title="${esc(pb)}">${esc(pe)}</span><span class="grow"></span>
-      <button class="listen tiny" data-say="${esc(printed.replace(/ … /g, ' '))}" aria-label="Listen: ${esc(printed)}">${icon('vol')}</button>
-      ${a.pos !== 'name' && a.pos !== 'num' ? `<button class="tiny-btn" data-save="${id}" aria-label="Save ${esc(a.lemma)} to my cards" title="Save to my cards">${icon('plus', 14)}</button>` : ''}</div>
+  const w = meant(u), n = w.n, note = u.noteAI || formNote(u) || (a.pos === 'art' && u.note && u.note.en ? u.note : null), [pe, pb] = posLabel(a.pos === 'adv' ? 'adj' : a.pos), same = printed.replace(/[^\p{L}]/gu, '').toLowerCase() === a.lemma.replace(/[^\p{L}]/gu, '').toLowerCase();
+  const plural = a.pos !== 'noun' ? '' : a.plural ? `Pl. <b class="art-pl">${esc(a.plural)}</b>${a.number === 'Pl' ? ' (always plural)' : ''}` : esc(pluralText(a));
+  return `<div class="we t-${tone(a)} ${open ? 'on' : ''}" data-entry="${id}" tabindex="0">
+    <div class="we-r"><div class="we-w"><span class="we-p" lang="de">${esc(printed)}</span>${a.pos === 'noun' || !same ? `<span class="we-b" lang="de">${head(a)}</span>` : ''}${plural ? `<span class="we-b" lang="de">${plural}</span>` : ''}</div>
+      <div class="we-m"><span class="we-1" lang="${n.code}"${/^(ar|ur)$/.test(n.code) ? ' dir="rtl"' : ''}>${esc(n.text)}</span><span class="we-e">${esc(w.en)}</span></div>
+      <div class="we-x">${listenB}${a.pos !== 'name' && a.pos !== 'num' ? `<button class="tiny-btn" data-save="${id}" aria-label="Save ${esc(a.lemma)} to my cards" title="Save to my cards">${icon('plus', 14)}</button>` : ''}</div></div>
     <dl class="we-t">
-      ${!same || a.pos === 'noun' ? `<div><dt>${a.pos === 'noun' ? 'Noun' : 'Base form'}</dt><dd lang="de">${head(a)}</dd></div>` : ''}
-      ${a.pos === 'noun' ? `<div><dt>Plural</dt><dd lang="de">${a.plural ? `<b class="art-pl">${esc(a.plural)}</b>` : `<i>${esc(pluralText(a))}</i>`}${a.number === 'Pl' ? ' (always plural)' : ''}</dd></div>` : ''}
-      <div><dt lang="${n.code}">${n.code === 'bn' ? 'বাংলা' : 'Meaning'}</dt><dd class="we-m" lang="${n.code}"${/^(ar|ur)$/.test(n.code) ? ' dir="rtl"' : ''}>${esc(n.text)}</dd></div>
-      ${n.code !== 'bn' ? `<div><dt lang="bn">বাংলা</dt><dd lang="bn">${esc(a.bn)}</dd></div>` : ''}
-      <div><dt>English</dt><dd>${esc(a.en)}</dd></div>
-      <div><dt>Say</dt><dd>${esc(sayEnglish(printed.replace(/ … /g, ' ')))} · <span lang="bn">${esc(sayBengali(printed.replace(/ … /g, ' ')))}</span></dd></div>
-      ${note && (!same || u.key === 'sep' || u.key === 'phrase') ? `<div><dt>Form</dt><dd class="we-f">${esc(note.en)}${note.bn ? ` · <span lang="bn">${esc(note.bn)}</span>` : ''}</dd></div>` : ''}
-      ${u.senses && u.senses.length ? `<div><dt>Also</dt><dd class="we-f">${u.senses.map((s) => `${esc(s.a.lemma.replace(/\|/g, '·'))}: ${esc(s.a.en)} · <span lang="bn">${esc(s.a.bn)}</span>`).join('<br>')}</dd></div>` : ''}
+      <div><dt>Type</dt><dd>${esc(pe)} <span lang="bn">${esc(pb)}</span></dd></div>
+      ${sound}
+      ${n.code !== 'bn' ? `<div><dt lang="bn">বাংলা</dt><dd lang="bn">${esc(w.bn)}</dd></div>` : ''}
+      ${note && (!same || u.key === 'sep' || u.key === 'phrase' || a.pos === 'art') ? `<div><dt>Form</dt><dd>${esc(note.en)}${note.bn ? ` <span lang="bn">${esc(note.bn)}</span>` : ''}</dd></div>` : ''}
+      ${w.special ? `<div><dt>Usually</dt><dd>${esc(a.en)}${a.bn ? ` <span lang="bn">${esc(a.bn)}</span>` : ''}</dd></div>` : ''}
+      ${a.pos !== 'art' && u.senses && u.senses.length ? `<div><dt>Also</dt><dd>${u.senses.map((s) => `<span lang="de">${esc(s.a.lemma.replace(/\|/g, ''))}</span>: ${esc(s.a.en)} <span lang="bn">${esc(s.a.bn)}</span>`).join('<br>')}</dd></div>` : ''}
     </dl>
-    ${unsure ? `<div class="we-n">Not read clearly from the scan. <button class="link" data-fix="${id}">Correct the text</button></div>` : ''}
+    ${unsure ? `<div class="we-n">Not read clearly from the scan. ${fixB}</div>` : ''}
     ${a.source === 'worked out' || u.ai ? `<div class="we-n">${u.ai ? 'AI explanation for this sentence' : 'Worked out from its parts, not looked up'}</div>` : ''}
   </div>`;
 }
 /** Short text for the hover stamp. */
 export function tipHtml(u, printed) {
   const a = u && u.a;
-  if (!a) return `<b lang="de">${esc(printed)}</b><span>not in the dictionary</span>`;
-  const n = native(a), pl = a.pos === 'noun' ? pluralText(a) : '';
-  return `<b lang="de">${head(a)}</b>${pl ? `<span class="tip-pl" lang="de">Pl. ${esc(pl)}</span>` : ''}<span class="tip-m" lang="${n.code}">${esc(n.text)}</span><span>${esc(a.en)}</span>`;
+  if (!a) return `<b lang="de">${esc(printed)}</b><span>no entry yet</span>`;
+  const { n, en } = meant(u), pl = a.pos === 'noun' ? pluralText(a) : '';
+  return `<b lang="de">${head(a)}</b>${pl ? `<span class="tip-pl" lang="de">Pl. ${esc(pl)}</span>` : ''}<span class="tip-m" lang="${n.code}">${esc(n.text)}</span><span>${esc(en)}</span>`;
 }
 /** Saves a word as a flashcard; a word the course already teaches is marked for study instead of being copied. */
 export async function saveWord(u, printed, sentence, from) {
@@ -87,7 +91,7 @@ document.addEventListener('click', (ev) => {
   if (!b) { if (old && ev.target.closest('.we-pop [data-save]')) { const u = old.unit; saveWord(u, old.printed, old.sentence, old.from); } return; }
   const host = b.closest('.tap'), text = host.dataset.tap, toks = text.split(/\s+/).filter(Boolean), k = Number(b.dataset.k);
   const u = lexicon().explain(toks).find((x) => x.at.includes(k)) || { at: [k], a: null, senses: [] }, printed = u.at.map((i) => toks[i]).join(' … ').replace(/[.,!?;:"“”„]+/g, '');
-  const p = document.createElement('div'); p.className = 'we-pop'; p.innerHTML = entryHtml(u, printed, 'pop'); p.unit = u; p.printed = printed; p.sentence = text; p.from = 'Listening';
+  const p = document.createElement('div'); p.className = 'we-pop'; p.innerHTML = entryHtml(u, printed, 'pop', { open: true }); p.unit = u; p.printed = printed; p.sentence = text; p.from = 'Listening';
   document.body.append(p);
   const r = b.getBoundingClientRect(), w = Math.min(330, innerWidth - 20); p.style.width = `${w}px`; p.style.left = `${Math.max(10, Math.min(innerWidth - w - 10, r.left - 20)) + scrollX}px`; p.style.top = `${r.bottom + 8 + scrollY}px`;
   host.querySelectorAll('.on').forEach((x) => x.classList.remove('on')); u.at.forEach((i) => host.querySelector(`[data-k="${i}"]`)?.classList.add('on'));

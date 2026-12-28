@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { units, schedule, studyDays, addDays } from '../public/plan-engine.js';
 import * as T from '../public/timer-core.js';
 import { compareAnswer, compareWords, parseKey } from '../public/grade.js';
-import { buildPage, normaliseMarks, chapterOfPage, exerciseKind, BOOKS } from '../public/layout.js';
+import { createLexicon } from '../public/lexicon.js';
+import { buildPage, normaliseMarks, chapterOfPage, exerciseKind, mergePasses, BOOKS } from '../public/layout.js';
 
 const chapters = Array.from({ length: 12 }, (_, i) => ({ chapter: i + 1, first: i * 160 + 1, last: (i + 1) * 160 }));
 const everyDay = [0, 1, 2, 3, 4, 5, 6];
@@ -99,4 +100,29 @@ test('page scan: finds blanks, dashed words and tick boxes, but not frames, phot
   const f = findFields({ width: W, height: H, data }), line = f.filter((x) => x.type === 'line').map((x) => [Math.round(x.x * W), Math.round(x.w * W)]), box = f.filter((x) => x.type === 'box');
   assert.equal(line.length, 4); assert.deepEqual(line[0], [300, 259]); assert.ok(line.some(([x, w]) => x === 300 && w > 120 && w < 140), 'dashes form one blank');
   assert.equal(box.length, 1); assert.equal(Math.round(box[0].x * W), 900);
+});
+
+test('text recognition: the second reading adds words in pictures and repairs unknown ones, but never overwrites a good word', () => {
+  const w = (text, x, conf, line = 0) => ({ text, line, first: true, conf, box: { x, y: 0.1, w: 0.1, h: 0.02 } }), known = (t) => ['das', 'butterbrot', 'käse'].includes(t.toLowerCase());
+  const out = mergePasses([w('das', 0.1, 90), w('Kase', 0.3, 40)], [w('dos', 0.1, 95), w('Käse', 0.3, 80), w('Butterbrot', 0.6, 70, 1), w('xqz', 0.8, 65, 1), w('~~', 0.9, 99, 1)], known).map((x) => x.text);
+  assert.deepEqual(out, ['das', 'Käse', 'Butterbrot']);
+});
+
+test('word meanings: every word gets the one meaning it has in its sentence', () => {
+  const noun = (article, noun, en, bn) => ({ id: noun, kind: 'noun', article, noun, de: `${article} ${noun}`, en, bn });
+  const verb = (de, en, bn) => ({ id: de, kind: 'verb', de, en, bn });
+  const L = createLexicon([noun('die', 'Karte', 'card; ticket; map; menu', 'কার্ড; টিকিট; মানচিত্র'), noun('der', 'Saft', 'juice; (medicine) syrup', 'জুস; সিরাপ'), noun('das', 'Glas', 'glass', 'গ্লাস'), noun('das', 'Butterbrot', 'sandwich', 'স্যান্ডউইচ'), { id: 'zu', kind: 'word', de: 'zu', en: 'to; (zu + adjective) too', bn: 'প্রতি; অতিরিক্ত' }, { id: 'nach', kind: 'word', de: 'nach', en: 'after; to; past', bn: 'পরে; দিকে' },
+    verb('finden, er findet, hat gefunden', 'to find; to think (have an opinion)', 'খুঁজে পাওয়া; মনে করা'), verb('an|sehen, er sieht an, hat angesehen', 'to look at', 'দেখা')]);
+  const say = (sentence, word) => { const t = sentence.split(' '), u = L.explain(t).find((x) => x.at.some((i) => t[i].replace(/[.,!?]/g, '') === word)); return !u?.a ? 'no entry' : `${(u.here || u.a).en} | ${(u.here || u.a).bn}`; };
+  const cases = [
+    ['Ich hätte gern ein Glas Wasser.', 'ein', /^a, an \|/], ['Der Kaffee kostet ein Euro zwanzig.', 'ein', /^one/],
+    ['Das T-Shirt ist zu groß.', 'zu', /^too/], ['Wir gehen zu Frau Klein.', 'zu', /^to \|/],
+    ['Es ist zehn nach acht.', 'nach', /^past/], ['Wir fahren nach Berlin.', 'nach', /^to /], ['Nach dem Essen schlafe ich.', 'Nach', /^after/],
+    ['Suchen Sie die Stadt auf der Karte von Deutschland.', 'Karte', /^map/], ['Kann ich mit Karte zahlen?', 'Karte', /bank card/],
+    ['Wie findest du den Film?', 'findest', /^to think/], ['Wo finde ich den Zucker?', 'finde', /^to find/],
+    ['Nehmen Sie den Saft gegen Husten.', 'Saft', /syrup/], ['Ich trinke gern Saft und Wasser.', 'Saft', /^juice/],
+    ['Sehen Sie die Bilder von Anna, Tom und Eva genau an.', 'an', /^to look at/], ['Isst du ein Butterbrot?', 'Butterbrot', /sandwich/],
+  ];
+  const wrong = cases.map(([s, w, want]) => [w, s, say(s, w), want]).filter(([, , got, want]) => !want.test(got) || !/[\u0980-\u09ff]/.test(got)).map((x) => x.slice(0, 3).join(' :: '));
+  assert.deepEqual(wrong, []);
 });

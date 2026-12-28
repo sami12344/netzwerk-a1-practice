@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+
+Sitemap: https://netzwerk-a1-practice.vercel.app/sitemap.xml

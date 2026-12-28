@@ -7,3 +7,6 @@ data/*.db-*
 data/vocab.json
 .claude/
 public/vendor/
+
+# The course books: private page pictures and page text (Klett copyright). Never commit or deploy these files.
+data/books/

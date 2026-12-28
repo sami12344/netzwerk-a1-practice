@@ -4,10 +4,13 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { newDb } from 'pg-mem';
 import { createApp } from '../server/server.js';
 import { openSqliteStore, openPgStore } from '../server/store.js';
-import { buildTest, resolveRange, blocks, nextRange, acceptedGerman, checkGerman, checkEnglish, evaluate, LANG_CODES } from '../public/engine.js';
+import { buildTest, resolveRange, blocks, nextRange, acceptedGerman, checkGerman, checkEnglish, evaluate, whyWrong, LANG_CODES } from '../public/engine.js';
 
 const DATA = new URL('../data/vocab.json', import.meta.url);
 const HAS_DATA = fs.existsSync(DATA);
@@ -28,7 +31,7 @@ let base;
 async function startServer(extra = {}) {
   const app = await createApp({
     env: { ALLOW_DEV_LOGIN: '1', NODE_ENV: 'test', GOOGLE_CLIENT_ID: 'test-client.apps.googleusercontent.com', ALLOWED_EMAILS: '', ADMIN_EMAILS: 'owner@example.com', ...extra.env },
-    verifyGoogle: fakeGoogle, store: extra.store, vocabFile: extra.vocabFile,
+    verifyGoogle: fakeGoogle, store: extra.store, vocabFile: extra.vocabFile, booksDir: extra.booksDir,
   });
   const srv = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
   return { srv, url: `http://127.0.0.1:${srv.address().port}` };
@@ -375,4 +378,93 @@ test('library: owner uploads PDFs, learners list and download, others are refuse
     assert.ok(Buffer.from(await dl.arrayBuffer()).equals(pdf), 'downloaded bytes are identical');
     assert.equal((await owner.call('DELETE', '/api/admin/library/netzwerk-a1-kapitel-01.pdf')).data.deleted, 1);
   } finally { srv.close(); }
+});
+
+// ---------------------------------------------------------------- attached course books: private files, only for the owner and listed readers
+describe('attached books', () => {
+  const page = (n) => Buffer.from(JSON.stringify({ v: 1, book: 'kb', page: n, aspect: 1.3, marks: [], tracks: [], fields: [], words: [['Hallo', 0, 1, 1, 1, 9, 9, 95]] }));
+  const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.from([4, 0, 0, 0]), Buffer.from('WEBPVP8 ')]);
+  for (const [name, open] of STORES) {
+    test(`${name}: upload, access and removal`, async () => {
+      const { srv, url } = await startServer({ store: await open(), booksDir: null });
+      try {
+        const owner = client(url), reader = client(url), guest = client(url);
+        const put = (c, p, body) => fetch(`${url}/api/admin/books/${p}`, { method: 'PUT', headers: { Cookie: c.cookie, 'X-Requested-With': 'fetch', 'Content-Type': 'application/octet-stream' }, body });
+        const get = (c, p) => fetch(`${url}/api/books/${p}`, { headers: { Cookie: c.cookie } });
+        await owner.call('POST', '/api/auth/google', { credential: 'owner-token' });
+        await reader.call('POST', '/api/auth/google', { credential: 'good-token' });
+        assert.equal((await get(guest, 'kb/file/001.webp')).status, 401, 'signed out: no page');
+        assert.equal((await put(reader, 'kb/001.webp', webp)).status, 403, 'only the owner uploads');
+        assert.equal((await put(owner, 'kb/001.webp', Buffer.from('not a picture'))).status, 400);
+        assert.equal((await put(owner, 'kb/001.json', Buffer.from('{"words":1}'))).status, 400);
+        assert.equal((await put(owner, 'kb/..%2F001.webp', webp)).status, 400);
+        assert.equal((await owner.call('GET', '/api/books')).data.kb.attached, false, 'nothing uploaded yet');
+        for (let n = 1; n <= 160; n++) { const k = String(n).padStart(3, '0'); assert.equal((await put(owner, `kb/${k}.webp`, webp)).status, 200); assert.equal((await put(owner, `kb/${k}.json`, page(n))).status, 200); }
+        const mine = (await owner.call('GET', '/api/books')).data;
+        assert.equal(mine.kb.attached, true); assert.equal(mine.ub.attached, false); assert.ok(mine.kb.version);
+        const pic = await get(owner, `kb/file/001.webp?v=${mine.kb.version}`);
+        assert.equal(pic.headers.get('content-type'), 'image/webp'); assert.match(pic.headers.get('cache-control'), /^private/);
+        assert.deepEqual(Buffer.from(await pic.arrayBuffer()), webp, 'the picture comes back byte for byte');
+        assert.equal((await (await get(owner, 'kb/file/007.json')).json()).page, 7);
+        // another learner has no access until the owner lists the address
+        assert.equal((await reader.call('GET', '/api/books')).data.kb.attached, false);
+        assert.equal((await get(reader, 'kb/file/001.webp')).status, 403);
+        assert.equal((await owner.call('PUT', '/api/admin/books/readers', { emails: ['no address'] })).status, 400);
+        assert.deepEqual((await owner.call('PUT', '/api/admin/books/readers', { emails: ['Learner@Example.com'] })).data.readers, ['learner@example.com']);
+        assert.equal((await reader.call('GET', '/api/books')).data.kb.attached, true);
+        assert.equal((await get(reader, 'kb/file/001.webp')).status, 200);
+        assert.equal((await reader.call('GET', '/api/admin/books')).status, 403);
+        assert.equal((await owner.call('GET', '/api/admin/books')).data.books.kb.pages, 160);
+        await owner.call('DELETE', '/api/admin/books/kb');
+        assert.equal((await owner.call('GET', '/api/books')).data.kb.attached, false);
+      } finally { srv.close(); }
+    });
+  }
+  test('unknown addresses answer with a real 404 page', async () => {
+    const { srv, url } = await startServer({ store: openSqliteStore(':memory:'), booksDir: null });
+    try { assert.equal((await fetch(`${url}/no-such-page`)).status, 404); assert.equal((await fetch(`${url}/`)).status, 200); assert.equal((await fetch(`${url}/robots.txt`)).status, 200); assert.equal((await fetch(`${url}/sitemap.xml`)).status, 200); } finally { srv.close(); }
+  });
+});
+
+describe('public pages', () => {
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), pub = path.join(root, 'public');
+  const html = (f) => fs.readFileSync(path.join(pub, f), 'utf8');
+  const guides = fs.readdirSync(path.join(pub, 'guide'), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => `guide/${d.name}/index.html`);
+  const all = ['index.html', 'bn/index.html', 'guide/index.html', 'privacy.html', ...guides];
+  test('the generated pages match content/ (npm run pages)', () => {
+    const r = spawnSync(process.execPath, [path.join(root, 'scripts/pages.mjs'), '--check'], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  });
+  test('each page has one headline, its own title, a description, a canonical address and valid structured data', () => {
+    assert.equal(guides.length, 12);
+    const titles = new Set(), site = 'https://netzwerk-a1-practice.vercel.app', map = html('sitemap.xml');
+    for (const f of all) {
+      const t = html(f), title = t.match(/<title>([^<]+)/)[1], url = `${site}/${f === 'privacy.html' ? f : f.replace(/index\.html$/, '')}`;
+      titles.add(title);
+      assert.equal((t.match(/<h1/g) || []).length, 1, `${f}: h1`);
+      assert.match(t, /<meta name="description" content="[^"]{80,190}"/, `${f}: description`);
+      assert.ok(t.includes(`<link rel="canonical" href="${url}">`), `${f}: canonical`);
+      assert.ok(map.includes(`<loc>${url}</loc>`), `${f}: sitemap`);
+      for (const [, json] of t.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)) assert.equal(JSON.parse(json)['@context'], 'https://schema.org');
+    }
+    assert.equal(titles.size, all.length);
+  });
+  test('no link on a public page leads nowhere', () => {
+    for (const f of [...all, '404.html']) for (const [, href] of html(f).matchAll(/(?:href|src)="(\/[^"#?]*)/g)) {
+      const p = path.join(pub, href.endsWith('/') ? `${href}index.html` : href);
+      assert.ok(fs.existsSync(p), `${f} links to ${href}`);
+    }
+  });
+});
+
+test('a wrong choice gets a reason: the article rule or what the chosen word means', () => {
+  const n = (id, article, noun, en, bn) => ({ id, kind: 'noun', article, noun, de: `${article} ${noun}`, en, bn, m: {} });
+  const v = [n(1, 'die', 'Bahn', 'train', 'ট্রেন'), n(2, 'die', 'Autobahn', 'motorway', 'মহাসড়ক'), n(3, 'die', 'Einladung', 'invitation', 'নিমন্ত্রণ'), n(4, 'der', 'Koffer', 'suitcase', 'স্যুটকেস'), n(5, 'das', 'Beispiel', 'example', 'উদাহরণ'), n(6, 'das', 'Spiel', 'game', 'খেলা')];
+  assert.match(whyWrong(v[1], 'der', v, 'article').en, /last part.*die Bahn, so die Autobahn/);
+  assert.match(whyWrong(v[2], 'das', v, 'article').en, /-ung are nearly always die/);
+  assert.match(whyWrong(v[3], 'die', v, 'article').en, /Koffer is masculine/);
+  assert.match(whyWrong(v[4], 'der', v, 'article').en, /Beispiel is neuter/, 'Beispiel is not a kind of Spiel');
+  assert.equal(whyWrong(v[0], 'der Koffer', v, 'german').en, '“der Koffer” means “suitcase”.');
+  assert.equal(whyWrong(v[0], 'suitcase', v, 'meaning').en, '“suitcase” is the meaning of “der Koffer”.');
+  assert.equal(whyWrong(v[0], 'something else', v, 'meaning'), null);
 });

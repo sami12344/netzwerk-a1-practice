@@ -1,29 +1,51 @@
 // Kursbuch and Übungsbuch: the learner's own PDF next to an explanation of every word, with typing, drawing and checked exercises.
-import { app, $, $$, esc, icon, api, toast, view, chColor, calm, xpPop, loading, typing, local, fmtDate } from './app.js';
+import { app, $, $$, esc, icon, api, toast, view, calm, xpPop, loading, typing, local, fmtDate, loadBooks } from './app.js';
 import { idb, fingerprint } from './db.js';
 import { openPdf, renderPage, readPage, cancelBackground, pdfText } from './ocr.js';
-import { buildPage, BOOKS, chapterOfPage, partOfPage, partLabel } from './layout.js';
-import { lexicon, entryHtml, tipHtml, mergeAI, saveWord, tone, native } from './explain.js';
+import { buildPage, mergePasses, BOOKS, chapterOfPage, partOfPage, partLabel } from './layout.js';
+import { lexicon, entryHtml, tipHtml, mergeAI, saveWord, tone, meant } from './explain.js';
 import { compareAnswer, parseKey } from './grade.js';
 import { Ink, COLORS } from './ink.js';
 
 const R = { revs: {}, book: null, file: null, pdf: null, page: 0, zoom: 1, mode: 'read', tab: 'words', data: null,  units: [], ai: {}, sel: null, saveT: null, seq: 0, subs: [], doneAt: null, status: { enabled: false } };
 const B = () => BOOKS[R.book];
+const pack = () => R.src === 'pack';
 const pdfPage = (p) => p + (R.file.offset ?? B().offset);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 const KIND = { choice: 'Tick the right answers', 'listen-choice': 'Listen and tick', match: 'Match', order: 'Put in order', gap: 'Fill in', write: 'Write', speak: 'Speak', listen: 'Listen', read: 'Read', open: 'Answer' };
 const route = (b) => (b === 'kb' ? 'kursbuch' : 'uebungsbuch');
 
-// ================================================================== opening the learner's own copy
+// ================================================================== the attached book: one picture and one list of checked words per page
+const cache = new Map();
+/** Keeps the last pages in memory so turning back is instant. */
+function once(key, make) {
+  if (!cache.has(key)) { const p = make(); p.catch(() => cache.delete(key)); cache.set(key, p); if (cache.size > 24) cache.delete(cache.keys().next().value); }
+  return cache.get(key);
+}
+const fileUrl = (n, ext) => `/api/books/${R.book}/file/${String(n).padStart(3, '0')}.${ext}?v=${R.file.version}`;
+const fail = async (r) => { const m = (await r.json().catch(() => ({}))).error; throw new Error(m || `the server answered ${r.status}`); };
+const packText = (n) => { const u = fileUrl(n, 'json'); return once(u, async () => {
+  const r = await fetch(u); if (!r.ok) await fail(r); const j = await r.json();
+  return { ...j, raw: j.words.map(([text, line, first, x, y, w, h, conf, k]) => ({ text, line, first: !!first, conf, k, box: { x: x / 1e4, y: y / 1e4, w: w / 1e4, h: h / 1e4 } })) };
+}); };
+const packPicture = (n) => { const u = fileUrl(n, 'webp'); return once(u, async () => { const r = await fetch(u); if (!r.ok) await fail(r); return createImageBitmap(await r.blob()); }); };
+const textOf = (n, urgent = true) => (pack() ? packText(n) : readPage(R.file, R.pdf, n, { urgent }));
+
+// ================================================================== opening a book
 export async function renderBook(bookId, params) {
+  if (R.book !== bookId) R.pdf = null;
   R.book = bookId; R.ai = {};
   document.body.classList.add('reading');
-  view.innerHTML = loading(`Opening your ${B().name}…`);
+  view.innerHTML = loading(`Opening the ${B().name}…`);
+  const have = await loadBooks().catch(() => ({}));
+  R.src = have[bookId]?.attached ? 'pack' : 'own';
   let rec = null;
-  try { rec = await idb.get('books', bookId); } catch { /* private window */ }
-  if (!rec) { intro(); return; }
-  try {
-    if (!R.pdf || R.file?.fp !== rec.fp) { R.pdf = null; R.file = rec; R.pdf = await openPdf(rec.blob); }
+  if (pack()) { R.file = { name: B().full, offset: B().offset, version: have[bookId].version }; R.pdf = { numPages: have[bookId].pages }; } else {
+    try { rec = await idb.get('books', bookId); } catch { /* private window */ }
+    if (!rec) { intro(); return; }
+  }
+  if (rec) try {
+    if (!R.pdf || !R.pdf.getPage || R.file?.fp !== rec.fp) { R.pdf = null; R.file = rec; R.pdf = await openPdf(rec.blob); }
     R.file = rec;
   } catch (e) { intro(`The saved PDF could not be opened (${esc(e.message)}). Please choose it again.`); return; }
   api('GET', '/api/ai').then((s) => { R.status = s; if (R.page) { drawPanel(); } }).catch(() => {});
@@ -37,15 +59,15 @@ export function leaveBook() { document.body.classList.remove('reading'); if (R.d
 function intro(error = '') {
   const o = BOOKS[R.book === 'kb' ? 'ub' : 'kb'];
   document.body.classList.remove('reading');
-  view.innerHTML = `<div class="section-head" style="margin-top:0"><div><span class="eyebrow">${B().name}</span><h1>Study with your own copy</h1>
-      <p class="muted" style="max-width:640px;margin:8px 0 0">Open the PDF of your <i>${B().full}</i>. You see the real pages, and every word gets its meaning, article, plural and sound beside it.</p></div>
+  view.innerHTML = `<div class="section-head" style="margin-top:0"><div><h1>Open your ${B().name}</h1>
+      <p class="muted" style="max-width:640px;margin:8px 0 0">Choose the PDF of your <i>${B().full}</i> once. You then see the real pages, and every word gets its meaning, article, plural and sound beside it.</p></div>
       <a class="btn ghost" href="#/${route(o.id)}">${o.name}</a></div>
     ${error ? `<div class="note bad" style="margin-bottom:12px">${error}</div>` : ''}
     <label class="drop card" id="drop">${icon('library', 34)}<b>Choose the PDF or drop it here</b><span class="muted small">Scanned or searchable, any size</span><input type="file" id="pdf" accept="application/pdf,.pdf"></label>
     <div class="three">
-      <div class="card"><b>It stays on this device</b><p class="muted small">The PDF is not uploaded to this site or to anyone else. On another device, open it there once too. Your answers, drawings and progress do sync with your account.</p></div>
-      <div class="card"><b>Why it is not built in</b><p class="muted small">The book is protected by Klett’s copyright, so this site cannot hand it out. It works with the copy you already have.</p></div>
-      <div class="card"><b>No book yet?</b><p class="muted small">You can still learn here: <a href="#/learn">1,976 cards</a>, <a href="#/test">tests</a>, <a href="#/hoeren">listening practice</a> and your <a href="#/plan">daily plan</a> all work without it.</p></div>
+      <div class="card"><b>It stays on this device</b><p class="muted small">The PDF is not uploaded. On another device, open it there once too. Your answers, drawings and progress sync with your account.</p></div>
+      <div class="card"><b>Skip this step</b><p class="muted small">The site owner can attach both books to an account. If you know them, ask them to add your Google address, and the books open here by themselves.</p></div>
+      <div class="card"><b>No book yet?</b><p class="muted small">The <a href="#/learn">1,976 cards</a>, <a href="#/test">tests</a>, <a href="#/hoeren">listening practice</a> and your <a href="#/plan">plan</a> all work without it.</p></div>
     </div>`;
   const take = async (f) => {
     if (!f) return;
@@ -56,7 +78,8 @@ function intro(error = '') {
       const fp = await fingerprint(f), rec = { blob: f, fp, name: f.name, size: f.size, offset: B().offset, at: new Date().toISOString() };
       try { if (navigator.storage?.persist) await navigator.storage.persist(); await idb.put('books', R.book, rec); } catch { toast('This browser did not allow saving the PDF. You can read it now, but will have to open it again next time.', 5000); }
       R.pdf = pdf; R.file = rec;
-      location.hash = `#/${route(R.book)}?p=${B().first}&t=${Date.now()}`;
+      const asked = Number(new URLSearchParams(location.hash.split('?')[1] || '').get('p')) || B().first; // the page a task or link was leading to
+      location.hash = `#/${route(R.book)}?p=${asked}&t=${Date.now()}`;
     } catch (e) { intro(`This file could not be opened as a PDF (${esc(e.message)}).`); }
   };
   $('#pdf').onchange = (ev) => take(ev.target.files[0]);
@@ -67,12 +90,10 @@ function intro(error = '') {
 
 // ================================================================== frame
 function shell() {
-  const o = BOOKS[R.book === 'kb' ? 'ub' : 'kb'];
-  view.innerHTML = `<div class="reader" id="reader" data-mode="read">
+  view.innerHTML = `<div class="reader" id="reader" data-mode="read" data-book="${R.book}">
     <div class="rbar" role="toolbar" aria-label="Book tools">
-      <div class="seg small-seg" id="which"><button class="on" aria-current="true">${B().name}</button><a href="#/${route(o.id)}">${o.name}</a></div>
       <div class="rgroup"><button class="ib" id="pprev" aria-label="Previous page">${icon('left', 18)}</button><label class="pno"><span class="sr">Page</span><input type="number" id="pno" inputmode="numeric"></label><button class="ib" id="pnext" aria-label="Next page">${icon('right', 18)}</button>
-        <select id="pch" aria-label="Go to chapter">${B().parts.map(([p, a]) => `<option value="${a}">${partLabel(p)} · p. ${a}</option>`).join('')}</select></div>
+        <select id="pch" aria-label="Go to chapter">${B().parts.map(([p, a]) => `<option value="${a}">${partLabel(p)}, p. ${a}</option>`).join('')}</select></div>
       <div class="rgroup"><button class="ib" id="zout" aria-label="Zoom out">${icon('minus', 18)}</button><button class="ib wide" id="zfit" aria-label="Fit page width"><span id="zlabel">100%</span></button><button class="ib" id="zin" aria-label="Zoom in">${icon('plus', 18)}</button></div>
       <div class="seg small-seg" id="modes" role="radiogroup" aria-label="What tapping the page does">${[['read', 'eye', 'Read'], ['type', 'type', 'Type'], ['draw', 'pen', 'Draw']].map(([m, i, t]) => `<button role="radio" data-m="${m}" aria-checked="${m === 'read'}" class="${m === 'read' ? 'on' : ''}">${icon(i, 15)} <span>${t}</span></button>`).join('')}</div>
       <div class="rgroup draw-only" id="tools">${[['pen', 'pen', 'Pen'], ['marker', 'marker', 'Highlighter'], ['eraser', 'eraser', 'Eraser']].map(([t, i, n]) => `<button class="ib ${t === 'pen' ? 'on' : ''}" data-tool="${t}" aria-label="${n}" title="${n}" aria-pressed="${t === 'pen'}">${icon(i, 18)}</button>`).join('')}
@@ -125,13 +146,18 @@ function size() { const w = Math.max(260, $('#pscroll').clientWidth - (innerWidt
 async function paint() {
   const id = ++R.paintId || (R.paintId = 1), w = size(), px = Math.min(3200, Math.round(w * Math.min(2, devicePixelRatio || 1)));
   if (R.task) { try { R.task.cancel(); } catch { /* done */ } }
+  if (pack()) {
+    const p = R.page, pic = await packPicture(pdfPage(p)), c = $('#pcanvas'); if (id !== R.paintId || !c) return;
+    if (c.dataset.p !== `${R.book}${p}`) { c.width = pic.width; c.height = pic.height; c.getContext('2d').drawImage(pic, 0, 0); c.dataset.p = `${R.book}${p}`; }
+    R.aspect = pic.width / pic.height; fitted(); return;
+  }
   const tmp = document.createElement('canvas');
   try { await renderPage(R.pdf, pdfPage(R.page), px, tmp, (t) => { R.task = t; }); } catch (e) { if (e.name === 'RenderingCancelledException') return; throw e; }
   if (id !== R.paintId) return;
   const c = $('#pcanvas'); if (!c) return;
-  c.width = tmp.width; c.height = tmp.height; c.getContext('2d').drawImage(tmp, 0, 0); R.aspect = tmp.width / tmp.height; size();
-  const r = $('#sheetp').getBoundingClientRect(); R.ink.resize(r.width, r.height); $('#pload').hidden = true;
+  c.width = tmp.width; c.height = tmp.height; c.getContext('2d').drawImage(tmp, 0, 0); R.aspect = tmp.width / tmp.height; fitted();
 }
+function fitted() { size(); const r = $('#sheetp').getBoundingClientRect(); R.ink.resize(r.width, r.height); $('#pload').hidden = true; }
 
 // ================================================================== one page
 export async function show(p, word = null, ex = null) {
@@ -151,7 +177,7 @@ export async function show(p, word = null, ex = null) {
   }).catch((e) => { if (seq === R.seq) $('#rsave').innerHTML = `<span style="color:var(--bad)">${esc(e.message)}</span>`; });
   paint().catch((e) => { $('#pload').innerHTML = `<div class="note bad">This page could not be shown: ${esc(e.message)}</div>`; });
   try {
-    const raw = await readPage(R.file, R.pdf, pdfPage(p));
+    const raw = await textOf(pdfPage(p));
     await saved;
     if (seq !== R.seq) return;
     analyse(raw);
@@ -161,13 +187,13 @@ export async function show(p, word = null, ex = null) {
     if (seq !== R.seq || e.message === 'cancelled') return;
     $('#pbody').innerHTML = `<div class="note bad">The text of this page could not be read (${esc(e.message)}). You can still read, type and draw on it.</div><button class="btn soft small" id="again">Try again</button>`; $('#again').onclick = () => show(p);
   }
-  for (const n of [p + 1, p + 2]) if (pdfPage(n) <= R.pdf.numPages) readPage(R.file, R.pdf, pdfPage(n), { urgent: false }).catch(() => {});
+  for (const n of [p + 1, p + 2]) if (pdfPage(n) <= R.pdf.numPages) { textOf(pdfPage(n), false).catch(() => {}); if (pack()) packPicture(pdfPage(n)).catch(() => {}); }
 }
 /** Words, sentences and exercises of the page, with the learner's own corrections of misread words. */
 function analyse(raw) {
   R.raw = raw;
   const L = lexicon(), fixes = R.data.fix || [];
-  const list = raw.raw.map((w) => { const f = fixes.find((x) => Math.abs(x.x - w.box.x) < 0.004 && Math.abs(x.y - w.box.y) < 0.004); return f ? { ...w, text: f.t, conf: 100 } : w; });
+  const list = (raw.extra && raw.extra.length ? mergePasses(raw.raw, raw.extra, L.known) : raw.raw).map((w) => { const f = fixes.find((x) => Math.abs(x.x - w.box.x) < 0.004 && Math.abs(x.y - w.box.y) < 0.004); return f ? { ...w, text: f.t, conf: 100, k: undefined } : w; });
   R.pg = buildPage({ raw: list, marks: raw.marks, tracks: raw.tracks, fields: raw.fields, known: L.known, aspect: raw.aspect });
   anchorFields(); units(); drawWords(); drawFields(); drawPanel();
 }
@@ -175,7 +201,7 @@ function units() {
   const L = lexicon(); R.units = [];
   R.pg.sentences.forEach((s, si) => {
     const toks = s.words.map((i) => R.pg.words[i].t), ai = R.ai[s.text];
-    s.units = mergeAI(L.explain(toks), ai && ai.words, toks).filter((u) => !u.at.every((i) => R.pg.words[s.words[i]].num)).map((u) => {
+    s.units = mergeAI(L.explain(toks, s.words.map((i) => R.pg.words[i].k)), ai && ai.words, toks).filter((u) => !u.at.every((i) => R.pg.words[s.words[i]].num)).map((u) => {
       const w = u.at.map((i) => s.words[i]), o = { ...u, s: si, w, printed: w.map((i) => R.pg.words[i].core).join(' … '), unsure: w.some((i) => R.pg.words[i].unsure) };
       o.id = R.units.length; R.units.push(o); return o;
     });
@@ -240,7 +266,7 @@ function select(id, fromPage, keyboard) {
   const e = $(`[data-entry="${u.id}"]`), how = calm() ? 'auto' : 'smooth';
   if (e) { e.classList.add('on'); e.closest('.sent')?.classList.add('on'); if (innerWidth <= 900 && fromPage) sheet(true); glide($('#pbody'), e.offsetTop - $('#pbody').offsetTop - $('#pbody').clientHeight * 0.28); }
   if ((!fromPage || keyboard) && boxes[0]) { const s = $('#pscroll'), r = boxes[0].getBoundingClientRect(), q = s.getBoundingClientRect(); if (r.top < q.top + 40 || r.bottom > q.bottom - 60 || r.left < q.left || r.right > q.right) s.scrollTo({ top: s.scrollTop + r.top - q.top - q.height / 3, left: s.scrollLeft + r.left - q.left - q.width / 3, behavior: how }); }
-  if (keyboard && boxes[0]) { tip(boxes[0]); const l = $('#wlayer'); l.setAttribute('aria-label', `${u.printed}: ${u.a ? `${u.a.en}; ${u.a.bn}` : 'not in the dictionary'}`); }
+  if (keyboard && boxes[0]) { tip(boxes[0]); const l = $('#wlayer'); l.setAttribute('aria-label', `${u.printed}: ${u.a ? `${meant(u).en}; ${meant(u).bn}` : 'no entry yet'}`); }
 }
 
 // ================================================================== panel: explanations
@@ -252,20 +278,19 @@ function drawPanel() {
   if (!n) { body.innerHTML = `<div class="empty">${icon('eye', 26)}<p>No readable text on this page. It may be a picture page.</p></div>`; return; }
   const todo = R.pg.sentences.filter((s) => !R.ai[s.text]).length, unsure = R.pg.words.filter((w) => w.unsure).length;
   const groups = []; for (const s of R.pg.sentences) { const g = groups.at(-1); if (g && g.ex === s.ex) g.list.push(s); else groups.push({ ex: s.ex, list: [s] }); }
-  body.innerHTML = `<div class="phead"><b>Page ${R.page}</b> <span class="muted">· ${partLabel(partOfPage(R.book, R.page)) || B().name} · ${n} sentences · ${R.units.length} words</span></div>
-    ${todo ? (R.status.enabled ? `<div class="aibar"><button class="btn small primary" id="aiall">${icon('spark', 15)} Translate ${todo === n ? 'this page' : `${todo} more sentences`}</button><label class="small"><input type="checkbox" id="aiauto" ${local.get('nw.aiAuto', false) ? 'checked' : ''}> do this on every page I open</label></div>` : `<div class="note small">Full sentence translations need the site’s AI, which is not switched on yet. Every word is explained below, and “word by word” shows the rough sense.</div>`) : ''}
+  const c = chapterOfPage(R.book, R.page), o = BOOKS[R.book === 'kb' ? 'ub' : 'kb'], op = c && o.parts.find((x) => x[0] === c);
+  body.innerHTML = `<div class="phead"><div><b>Page ${R.page}</b> <span class="muted">${partLabel(partOfPage(R.book, R.page)) || B().name}, ${R.units.length} words</span></div>${op ? `<div class="also"><span class="small muted">Same chapter:</span> <a class="abadge s-${o.id}" href="#/${route(o.id)}?p=${op[1]}">${o.name}</a> <a class="abadge s-gl" href="#/learn?ch=${c}">Glossar</a></div>` : ''}</div>
+    ${todo && R.status.enabled ? `<div class="aibar"><button class="btn small" id="aiall">Translate ${todo === n ? 'the sentences on this page' : `${todo} more sentences`}</button><label class="small"><input type="checkbox" id="aiauto" ${local.get('nw.aiAuto', false) ? 'checked' : ''}> do this on every page I open</label></div>` : ''}
     ${unsure ? `<div class="note warn small">${unsure} word${unsure === 1 ? ' was' : 's were'} not read clearly from the scan. ${unsure === 1 ? 'It is' : 'They are'} marked with a dashed line; tap to correct.</div>` : ''}
-    <div class="legend small" aria-label="Colours"><span class="t-der">der</span><span class="t-die">die</span><span class="t-das">das</span><span class="t-verb">verb</span><span class="t-adj">adjective</span><span class="t-phrase">expression</span></div>
-    ${groups.map((g) => { const e = R.pg.exercises[g.ex]; return `<section class="exg">${e ? `<h3 class="exh"><span class="exid" style="--c:${chColor(chapterOfPage(R.book, R.page) || 1)}">${esc(e.id)}</span>${/listen/.test(e.kind) || e.tracks.length ? `<button class="listen tiny" data-aud="${esc(e.id)}" aria-label="Audio for ${esc(e.id)}">${icon('vol')}</button>` : ''}<button class="link small" data-goex="${esc(e.id)}">Open exercise</button></h3>` : ''}${g.list.map(sentence).join('')}</section>`; }).join('')}`;
+    ${groups.map((g) => { const e = R.pg.exercises[g.ex]; return `<section class="exg">${e ? `<h3 class="exh"><span class="exid">${esc(e.id)}</span>${/listen/.test(e.kind) || e.tracks.length ? `<button class="listen tiny" data-aud="${esc(e.id)}" aria-label="Audio for ${esc(e.id)}">${icon('vol')}</button>` : ''}<button class="link small" data-goex="${esc(e.id)}">Open exercise</button></h3>` : ''}${g.list.map(sentence).join('')}</section>`; }).join('')}`;
   const all = $('#aiall'); if (all) all.onclick = () => translate(R.pg.sentences);
   const auto = $('#aiauto'); if (auto) auto.onchange = () => { local.set('nw.aiAuto', auto.checked); if (auto.checked) translate(R.pg.sentences); };
   if (R.status.enabled && todo && local.get('nw.aiAuto', false) && !R.busyAI) translate(R.pg.sentences);
 }
 function sentence(s) {
-  const ai = R.ai[s.text], gloss = s.units.filter((u) => u.a && u.a.pos !== 'name').map((u) => native(u.a).text.split(/[;/(]/)[0].trim()).filter(Boolean).join(' · ');
+  const ai = R.ai[s.text];
   return `<div class="sent" data-s="${s.i}"><div class="sde"><span lang="de">${esc(s.text)}</span><button class="listen tiny" data-say="${esc(s.text)}" aria-label="Listen to the sentence">${icon('vol')}</button></div>
-    ${ai ? `<div class="str"><p lang="bn">${esc(ai.bn)}</p><p>${esc(ai.en)}</p>${ai.uncertain ? '<p class="warnline small">The scan was hard to read here, so this translation may be incomplete.</p>' : ''}<span class="tag">AI translation</span></div>`
-    : gloss ? `<div class="str gloss"><span class="tag">word by word</span> <span lang="bn">${esc(gloss)}</span></div>` : ''}
+    ${ai ? `<div class="str"><p lang="bn">${esc(ai.bn)}</p><p>${esc(ai.en)}</p>${ai.uncertain ? '<p class="warnline small">The scan was hard to read here, so this translation may be incomplete.</p>' : ''}<span class="tag">AI translation</span></div>` : ''}
     <div class="wes">${s.units.map((u) => entryHtml(u, u.printed, u.id, { unsure: u.unsure })).join('')}</div></div>`;
 }
 function panelClick(ev) {
@@ -320,8 +345,8 @@ const contextOf = (e) => R.pg.sentences.filter((s) => R.pg.exercises[s.ex] === e
 
 function drawExercises() {
   const body = $('#pbody'), list = R.pg.exercises;
-  body.innerHTML = `<div class="phead"><b>Exercises on page ${R.page}</b></div>
-    ${list.length ? list.map((e) => { const subs = R.subs.filter((s) => s.exercise === e.id), last = subs.at(-1), sc = last && summary(last); return `<div class="exc ${R.open === e.id ? 'open' : ''}" data-ex="${esc(e.id)}"><button class="exb" data-open="${esc(e.id)}" aria-expanded="${R.open === e.id}"><span class="exid" style="--c:${chColor(chapterOfPage(R.book, R.page) || 1)}">${esc(e.id)}</span><span class="grow"><b lang="de">${esc(e.title || 'Exercise')}</b><span class="muted small">${KIND[e.kind]}${subs.length ? ` · ${subs.length} attempt${subs.length === 1 ? '' : 's'}${sc ? ` · ${sc}` : ''}` : ''}</span></span>${icon('right', 16)}</button>${R.open === e.id ? exForm(e, subs) : ''}</div>`; }).join('')
+  body.innerHTML = `<div class="phead"><b>Exercises on page ${R.page}</b></div>${R.pg.fields.length && R.mode === 'read' ? '<p class="small muted" style="margin:0 0 10px">Write in the boxes here, or switch to Type or Draw above to work on the page itself.</p>' : ''}
+    ${list.length ? list.map((e) => { const subs = R.subs.filter((s) => s.exercise === e.id), last = subs.at(-1), sc = last && summary(last); return `<div class="exc ${R.open === e.id ? 'open' : ''}" data-ex="${esc(e.id)}"><button class="exb" data-open="${esc(e.id)}" aria-expanded="${R.open === e.id}"><span class="exid">${esc(e.id)}</span><span class="grow"><b lang="de">${esc(e.title || 'Exercise')}</b><span class="muted small">${KIND[e.kind]}${subs.length ? ` · ${subs.length} attempt${subs.length === 1 ? '' : 's'}${sc ? ` · ${sc}` : ''}` : ''}</span></span>${icon('right', 16)}</button>${R.open === e.id ? exForm(e, subs) : ''}</div>`; }).join('')
       : `<div class="empty">${icon('pen', 26)}<p>No numbered exercises were found on this page. You can still type and draw anywhere on it.</p></div>`}`;
   $$('[data-open]', body).forEach((b) => { b.onclick = () => { R.open = R.open === b.dataset.open ? null : b.dataset.open; drawExercises(); if (R.open) focusEx(R.open); }; });
   if (R.open) wireEx(list.find((e) => e.id === R.open));
@@ -470,7 +495,7 @@ async function finishPage() {
 }
 function options() {
   const old = $('.menu'); if (old) { old.remove(); return; }
-  const m = document.createElement('div'); m.className = 'menu card'; m.innerHTML = `<b>${esc(R.file.name)}</b><span class="muted small">${(R.file.size / 1048576).toFixed(0)} MB · on this device only</span>
+  const m = document.createElement('div'); m.className = 'menu card'; m.innerHTML = pack() ? `<b>${esc(R.file.name)}</b><span class="muted small">${R.pdf.numPages} pages, attached to your account</span><button data-o="clear">${icon('eraser', 15)} Clear my drawing on this page</button>` : `<b>${esc(R.file.name)}</b><span class="muted small">${(R.file.size / 1048576).toFixed(0)} MB, on this device only</span>
     <button data-o="all">${icon('layers', 15)} Read all pages now</button><button data-o="shift">${icon('sync', 15)} Page numbers do not match</button><button data-o="clear">${icon('eraser', 15)} Clear my drawing on this page</button><button data-o="remove">${icon('x', 15)} Remove this PDF from the device</button><div class="small muted" id="allp"></div>`;
   $('.rtabs').append(m); const off = (ev) => { if (!m.contains(ev.target) && !ev.target.closest('#pmenu')) { m.remove(); document.removeEventListener('pointerdown', off); } }; setTimeout(() => document.addEventListener('pointerdown', off));
   m.onclick = async (ev) => {

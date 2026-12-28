@@ -12,6 +12,7 @@
     "start": "node server/server.js",
     "dev": "node --env-file-if-exists=.env server/server.js",
     "vendor": "node scripts/vendor.mjs",
+    "pages": "node scripts/pages.mjs",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {

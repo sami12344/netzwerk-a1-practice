@@ -23,7 +23,27 @@ export const partOfPage = (book, page) => (BOOKS[book].parts.find(([, a, b]) => 
 export const partLabel = (p) => (p == null ? '' : typeof p === 'number' ? `Kapitel ${p}` : `Plattform ${p.slice(1)}`);
 
 const BULLET = /^[©®●○•◦°*¢@»«>|=~_\-–—.,'‘’"“”„:;+#&%$^\\/()[\]{}]+$/;
-const LETTER = /[A-Za-zÄÖÜäöüßéèàáóúíçñŁłŚśćńżźÅåØøæ]/;
+const LETTER = /\p{L}/u;
+
+const overlap = (a, b) => { const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y); return w > 0 && h > 0 ? (w * h) / Math.min(a.w * a.h, b.w * b.h) : 0; };
+const bare = (t) => String(t).replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '');
+/**
+ * Joins two readings of the same page. The first follows columns and paragraphs but skips words inside pictures;
+ * the second looks for single words anywhere. New words are added, misread ones are repaired when the dictionary knows the other reading.
+ */
+export function mergePasses(main, extra, known = () => false) {
+  const good = (w) => { const c = bare(w.text); return c.length > 1 && known(c); }, out = main.map((w) => ({ ...w })), lines = new Map();
+  let line = main.reduce((n, w) => Math.max(n, w.line), 0) + 1000;
+  for (const w of extra) {
+    const hits = out.slice(0, main.length).filter((x) => overlap(x.box, w.box) > 0.25), c = bare(w.text);
+    if (hits.length) { if (hits.length === 1 && !good(hits[0]) && good(w) && w.conf >= 55) Object.assign(hits[0], { text: w.text, conf: Math.max(hits[0].conf, w.conf) }); continue; }
+    const wordy = /^\p{L}{2,}([-'’]\p{L}+)*$/u.test(c), number = /^\d{1,4}([.:,]\d{1,2})?[.)]?$/.test(w.text);
+    if (!((wordy && w.conf >= 60 && (w.conf >= 88 || known(c))) || (number && w.conf >= 90)) || w.box.h > 0.06 || w.box.h < 0.005) continue;
+    const isNew = !lines.has(w.line); if (isNew) lines.set(w.line, ++line);
+    out.push({ ...w, line: lines.get(w.line), first: isNew });
+  }
+  return out;
+}
 
 /** Drops picture noise, tidies the words that stay, and marks the ones OCR was not sure about. */
 export function cleanWords(raw, known = () => false) {
@@ -31,10 +51,11 @@ export function cleanWords(raw, known = () => false) {
   for (const w of raw) {
     let t = String(w.text || '').replace(/[’`´]/g, '\u2019').trim(), bullet = false;
     if (!t) continue;
+    if (w.k) { out.push({ t, core: t.replace(/^[^\p{N}\p{L}]+|[^\p{N}\p{L}]+$/gu, '') || t, conf: 100, unsure: false, num: false, box: w.box, line: w.line, bullet: false, k: w.k }); continue; } // checked by hand
     t = t.replace(/^(?:[LIl1|[]{0,2}\]+|[LB]{1,2}[J\]I]{1,2}(?=[a-zäöü]))(?=[A-Za-zÄÖÜäöü])/, '').replace(/^[_|]+|[_|]+$/g, ''); // tick box in front of a word, blank line around it
     if (/^[©®●○•◦¢]/.test(t) || (/^[OoA0]$/.test(t) && w.first)) { bullet = true; t = t.replace(/^[©®●○•◦¢@]+/, ''); if (/^[OoA0]$/.test(t)) t = ''; }
     if (!t || BULLET.test(t)) { if (bullet || (w.first && BULLET.test(w.text))) out.push({ skip: true, bullet: true, line: w.line }); continue; }
-    const core = t.replace(/^[^0-9A-Za-zÄÖÜäöüß]+|[^0-9A-Za-zÄÖÜäöüß]+$/g, '');
+    const core = t.replace(/^[^\p{N}\p{L}]+|[^\p{N}\p{L}]+$/gu, '');
     if (!core) continue;
     const isWord = LETTER.test(core), ok = known(core);
     if (w.conf < 35 && !ok) continue;

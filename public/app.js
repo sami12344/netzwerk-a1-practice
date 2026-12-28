@@ -1,6 +1,7 @@
 import {
-  resolveRange, blocks, nextRange, evaluate, headword, pad, MODE_LABEL, TOTAL_ENTRIES, LANGS, availableLangs, meaning, isRtl,
+  resolveRange, blocks, nextRange, evaluate, headword, pad, MODE_LABEL, TOTAL_ENTRIES, LANGS, availableLangs, meaning, isRtl, whyWrong,
 } from './engine.js';
+import { BOOKS, partOfPage, partLabel } from './layout.js';
 
 // ================================================================== basics
 const $ = (s, r = document) => r.querySelector(s);
@@ -170,7 +171,7 @@ function confetti() {
   c.style.width = '100%'; c.style.height = '100%';
   document.body.append(c);
   const ctx = c.getContext('2d');
-  const cols = ['#111111', '#dd0000', '#ffce00', '#c8174f', '#ff7a3d', '#f0517a'];
+  const cols = ['#1b1a18', '#c8102e', '#ffc61a'];
   const ps = Array.from({ length: 170 }, () => ({
     x: c.width * (0.3 + Math.random() * 0.4), y: c.height * 0.38, vx: (Math.random() - 0.5) * 18 * dpr, vy: (-Math.random() * 15 - 5) * dpr,
     w: (5 + Math.random() * 6) * dpr, h: (8 + Math.random() * 8) * dpr, col: cols[Math.floor(Math.random() * cols.length)], a: Math.random() * 6, va: (Math.random() - 0.5) * 0.35,
@@ -204,8 +205,6 @@ function animateIn(root = view) {
 }
 
 // ================================================================== rendering helpers
-const CH = ['#c8174f', '#f97316', '#d4a106', '#16a34a', '#0891b2', '#2563eb', '#7c3aed', '#db2777', '#dc2626', '#0d9488', '#9333ea', '#ea580c'];
-const chColor = (n) => CH[(((Number(n) || 1) - 1) % 12 + 12) % 12];
 const artWrap = (t) => t.replace(/^(der|die|das)((?:\/(?:der|die|das))*)(?=\s)/, (m, a) => `<b class="art-${a}">${m}</b>`);
 const deHtml = (line) => artWrap(esc(line));
 const langOf = (e, code) => (code === 'en' || code === 'bn' || (e.m && e.m[code]) ? code : 'en');
@@ -219,12 +218,16 @@ function cardState(id) {
   return x ? x.status : 'new';
 }
 async function loadCards(force) { if (!app.cards || force) app.cards = await api('GET', '/api/cards'); return app.cards; }
+/** The reason under a wrong answer, in English and for Bengali learners in Bengali too. */
+export const whyHtml = (w) => (w ? ` ${esc(w.en)}${lang() === 'bn' ? `<br><span lang="bn">${esc(w.bn)}</span>` : ''}` : '');
 const STATE = { new: ['', 'not studied'], studied: ['good', 'studied'], revise: ['warn', 'needs revision'] };
 const statePill = (id) => { const k = cardState(id), [c, t] = STATE[k]; return `<span class="pill ${c}" data-state="${k}">${k === 'studied' ? icon('check', 12) : k === 'revise' ? icon('loop', 12) : ''} ${t}</span>`; };
 /** A word saved from a book, in the shape of a course card. */
 const wordCard = (w) => ({ custom: true, id: `c:${w.id}`, chapter: 0, page: '', de: `${w.article ? `${w.article} ` : ''}${w.lemma.replace(/\|/g, '')}${w.plural ? `\nPlural · ${w.plural}` : w.number ? `\n${w.number}` : ''}`, pron: w.pron, bn: w.bn, en: w.en, ctx: w.from ? `Saved from ${w.from}` : 'Saved word', ex: w.ex || '', spoken: `${w.article ? `${w.article} ` : ''}${w.lemma.replace(/\|/g, '')}`, audio: null });
 const listenBtn = (e, cls = '') => (e.custom ? `<button class="listen ${cls}" data-say="${esc(e.spoken)}" aria-label="Listen: ${esc(e.spoken)}">${icon('vol')}</button>` : `<button class="listen ${cls}" data-listen="${e.id}" aria-label="Listen: ${esc(e.spoken)}">${icon('vol')}</button>`);
-const refText = (e) => (e.custom ? 'My words' : `Kap. ${e.chapter} · S. ${e.page}`);
+const refText = (e) => (e.custom ? 'My words' : `Kapitel ${e.chapter}, S. ${e.page}`);
+/** Which books are attached to this account: { kb: { attached, pages, version }, ub: … }. Asked once per visit. */
+async function loadBooks() { if (!app.books) app.books = await api('GET', '/api/books'); return app.books; }
 const chapterOf = (id) => app.chapters.find((c) => id >= c.first && id <= c.last) || app.chapters[0];
 
 // Labelled, boxed rows (SAY · PLURAL · meaning · ENGLISH · USE · EXAMPLE), one line between each, like the printed cards.
@@ -244,8 +247,8 @@ function vcard(e) {
   const rows = [sayRow(e), ...plRows(e), meanRow(e, L)];
   if (L !== 'en') rows.push(['English', esc(e.en)]);
   rows.push(['Use', esc(e.ctx), 'is-use']); if (e.ex) rows.push(exRow(e));
-  return `<article class="vcard" style="--c:${chColor(e.chapter)}">
-    <div class="top"><span class="num">${e.custom ? 'My word' : pad(e.id)}</span><span class="ref">${refText(e)}${e.exercise ? ` · ${esc(e.exercise)}` : ''}</span>
+  return `<article class="vcard">
+    <div class="top"><span class="num">${e.custom ? 'My word' : pad(e.id)}</span><span class="ref">${refText(e)}${e.exercise ? `, ${esc(e.exercise)}` : ''}</span>
       ${app.cards ? statePill(e.id) : ''}
       ${listenBtn(e, 'small')}</div>
     <div class="de" lang="de">${deHtml(headword(e))}</div>
@@ -257,27 +260,23 @@ function vcard(e) {
 // ================================================================== shell: top bar, tabs, settings
 function setActiveNav() {
   const path = (location.hash || '#/').slice(1).split('?')[0];
-  const sect = path.startsWith('/attempt') || path.startsWith('/result') ? '/test' : path.startsWith('/study') ? '/learn' : path === '' ? '/' : path === '/library' || path === '/admin' ? '/library' : path;
+  const sect = path.startsWith('/attempt') || path.startsWith('/result') ? '/test' : path.startsWith('/study') ? '/learn' : path || '/';
   $$('[data-nav]').forEach((a) => { const on = a.dataset.nav.split(' ').includes(sect); a.classList.toggle('active', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
 }
+/** Tabs inside one area. */
+const subnav = (label, items, on, cls = '') => `<nav class="subnav ${cls}" aria-label="${label}">${items.map(([k, href, t]) => `<a href="${href}" data-sub="${k}" class="${k === on ? 'on' : ''}" ${k === on ? 'aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
+const glossarTabs = (on) => subnav('Glossar', [['cards', '#/learn?v=cards', 'Cards'], ['list', '#/learn?v=list', 'Word list'], ['pdf', '#/library', 'Printable PDFs']], on, 'n-gl');
+const practiceTabs = (on) => subnav('Practice', [['all', '#/practice', 'Overview'], ['test', '#/test', 'Tests'], ['hoeren', '#/hoeren', 'Hören'], ['mistakes', '#/mistakes', 'Mistakes']], on);
 function renderTop() {
   document.body.classList.toggle('authed', !!app.user);
-  const L = langInfo(lang()), t = app.prefs.theme;
-  const tIcon = t === 'dark' ? 'moon' : t === 'light' ? 'sun' : 'monitor';
-  const tName = t === 'system' ? 'Theme: same as device' : `Theme: ${t}`;
-  const initials = app.user ? esc((app.user.name || app.user.email || '?').trim().charAt(0).toUpperCase()) : '';
+  const L = langInfo(lang()), initials = app.user ? esc((app.user.name || app.user.email || '?').trim().charAt(0).toUpperCase()) : '';
   $('#topright').innerHTML = `
     <button class="chip-btn" id="langbtn" aria-label="Meaning language: ${esc(L.name)}" title="Meaning language">${icon('globe', 17)}<span lang="${L.code}">${esc(L.native)}</span></button>
-    <button class="chip-btn icon-only" id="themebtn" aria-label="${tName}" title="${tName}">${icon(tIcon, 17)}</button>
-    ${app.user ? `<button class="chip-btn icon-only avatar-btn" id="mebtn" aria-label="Account and settings" title="Account and settings">${app.user.picture ? `<img class="avatar" src="${esc(app.user.picture)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar initials">${initials}</span>`}</button>` : ''}`;
+    ${app.user ? `<button class="chip-btn icon-only avatar-btn" id="mebtn" aria-label="Account and settings" title="Account and settings">${app.user.picture ? `<img class="avatar" src="${esc(app.user.picture)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar initials">${initials}</span>`}</button>` : '<button class="btn small" id="gosign">Sign in</button>'}`;
   $('#langbtn').onclick = () => openSettings();
-  $('#themebtn').onclick = () => {
-    const next = { system: 'light', light: 'dark', dark: 'system' }[t] || 'system';
-    setPrefs({ theme: next });
-    toast(`${icon(next === 'dark' ? 'moon' : next === 'light' ? 'sun' : 'monitor', 16)} ${next === 'system' ? 'Theme follows your device' : `${next[0].toUpperCase() + next.slice(1)} theme`}`, 1600);
-  };
-  const me = $('#mebtn');
+  const me = $('#mebtn'), go = $('#gosign');
   if (me) me.onclick = () => openSettings();
+  if (go) go.onclick = () => { window.scrollTo({ top: 0, behavior: calm() ? 'auto' : 'smooth' }); $('.lp-side .cta')?.classList.add('call'); setTimeout(() => $('.lp-side .cta')?.classList.remove('call'), 1600); };
   setActiveNav();
 }
 
@@ -286,11 +285,11 @@ function settingsHtml() {
   const langBtns = LANGS.map((l) => {
     const ok = app.langCodes.includes(l.code);
     return `<button class="lang ${l.code === L ? 'on' : ''}" data-lang="${l.code}" ${ok ? '' : 'disabled'} aria-pressed="${l.code === L}">
-      <b lang="${l.code}"${l.rtl ? ' dir="rtl"' : ''}>${esc(l.native)}</b><span>${esc(l.name)}${ok ? '' : ' · coming soon'}</span></button>`;
+      <b lang="${l.code}"${l.rtl ? ' dir="rtl"' : ''}>${esc(l.native)}</b><span>${esc(l.name)}${ok ? '' : ' (coming soon)'}</span></button>`;
   }).join('');
   const themes = [['system', 'monitor', 'Device'], ['light', 'sun', 'Light'], ['dark', 'moon', 'Dark']];
   return `<div class="set-group"><b>Meaning language</b>
-      <p class="muted small">Cards, cues and answer options show meanings in this language. English always stays one line below.</p>
+      <p class="muted small">Cards, tests and explanations use this language. English always stays beside it.</p>
       <div class="langs">${langBtns}</div></div>
     <div class="set-group"><b>Appearance</b>
       <div class="seg">${themes.map(([v, ic, n]) => `<button data-theme-set="${v}" class="${app.prefs.theme === v ? 'on' : ''}" aria-pressed="${app.prefs.theme === v}">${icon(ic, 15)} ${n}</button>`).join('')}</div>
@@ -339,7 +338,9 @@ async function signOut() {
   closeSheet();
   await api('POST', '/api/auth/logout').catch(() => {});
   try { if (window.google) google.accounts.id.disableAutoSelect(); } catch { /* ignore */ }
-  app.user = null; app.vocab = null; app.byId.clear(); app.dash = null; app.cards = null; app.plan = null;
+  app.user = null; app.vocab = null; app.byId.clear(); app.dash = null; app.cards = null; app.plan = null; app.books = null;
+  try { localStorage.removeItem('nw.in'); } catch { /* private mode */ }
+  document.documentElement.classList.remove('was-in');
   location.hash = '#/';
   route();
 }
@@ -357,7 +358,8 @@ function setVocab(v) {
   app.chapters = [...ch.values()];
 }
 async function afterSignIn(user) {
-  app.user = user;
+  app.user = user; app.books = null;
+  try { localStorage.setItem('nw.in', '1'); } catch { /* private mode */ }
   try {
     const sp = await api('GET', '/api/prefs');
     if (sp && Object.keys(sp).length) { Object.assign(app.prefs, sp); local.set('nw.prefs', app.prefs); applyTheme(); }
@@ -375,6 +377,7 @@ function mountGoogleButtons(tries = 0) {
   const slots = $$('.gsi-slot');
   if (!slots.length) return;
   const msg = (t) => $$('.gsi-msg').forEach((m) => { m.textContent = t; });
+  document.body.classList.toggle('no-gsi', !app.config.googleClientId);
   if (!app.config.googleClientId) { msg('Google sign-in is not configured on this server yet.'); return; }
   if (!window.google || !google.accounts || !google.accounts.id) {
     if (tries < 50) setTimeout(() => mountGoogleButtons(tries + 1), 200);
@@ -391,118 +394,55 @@ function mountGoogleButtons(tries = 0) {
     });
     app.gsiReady = true;
   }
-  slots.forEach((el) => google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', text: 'continue_with', shape: 'pill', logo_alignment: 'left' }));
+  slots.forEach((el) => google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', text: 'continue_with', shape: 'rectangular', logo_alignment: 'left' }));
 }
 
 // ================================================================== landing
+// The start page is plain HTML in index.html, so search engines and slow connections get it without this script.
+const LANDING = view.innerHTML;
 const DEMO = [
-  { de: 'der Bahnhof', pron: 'dair BAHN-hohf', m: { en: 'train station', bn: 'রেলস্টেশন', hi: 'रेलवे स्टेशन', ur: 'ریلوے اسٹیشن', ar: 'محطة القطار', zh: '火车站', tr: 'tren istasyonu', es: 'la estación de tren' } },
-  { de: 'das Frühstück', pron: 'dahs FRUE-shtuek', m: { en: 'breakfast', bn: 'সকালের নাস্তা', hi: 'नाश्ता', ur: 'ناشتہ', ar: 'الفطور', zh: '早餐', tr: 'kahvaltı', es: 'el desayuno' } },
-  { de: 'die Freundin', pron: 'dee FROYN-din', m: { en: 'friend (female)', bn: 'বান্ধবী', hi: 'सहेली', ur: 'سہیلی', ar: 'صديقة', zh: '女性朋友', tr: 'kız arkadaş', es: 'la amiga' } },
-  { de: 'Wie geht’s?', pron: 'vee gayts', m: { en: 'How are you?', bn: 'কেমন আছ?', hi: 'कैसे हो?', ur: 'کیسے ہو؟', ar: 'كيف حالك؟', zh: '你好吗？', tr: 'Nasılsın?', es: '¿Qué tal?' } },
-  { de: 'die Wohnung', pron: 'dee VOH-noong', m: { en: 'flat, apartment', bn: 'ফ্ল্যাট, বাসা', hi: 'फ़्लैट', ur: 'فلیٹ', ar: 'شقة', zh: '公寓', tr: 'daire', es: 'el piso' } },
+  { de: 'der Bahnhof', pl: 'die Bahnhöfe', pron: 'dair BAHN-hohf', m: { en: 'train station', bn: 'রেলস্টেশন', hi: 'रेलवे स्टेशन', ur: 'ریلوے اسٹیشن', ar: 'محطة القطار', zh: '火车站', tr: 'tren istasyonu', es: 'la estación de tren' } },
+  { de: 'die Freundin', pl: 'die Freundinnen', pron: 'dee FROYN-din', m: { en: 'friend (female)', bn: 'বান্ধবী', hi: 'सहेली', ur: 'سہیلی', ar: 'صديقة', zh: '女性朋友', tr: 'kız arkadaş', es: 'la amiga' } },
+  { de: 'das Fahrrad', pl: 'die Fahrräder', pron: 'dahs FAHR-raht', m: { en: 'bicycle', bn: 'সাইকেল', hi: 'साइकिल', ur: 'سائیکل', ar: 'دراجة', zh: '自行车', tr: 'bisiklet', es: 'la bicicleta' } },
+  { de: 'die Wohnung', pl: 'die Wohnungen', pron: 'dee VOH-noong', m: { en: 'flat, apartment', bn: 'ফ্ল্যাট, বাসা', hi: 'फ़्लैट', ur: 'فلیٹ', ar: 'شقة', zh: '公寓', tr: 'daire', es: 'el piso' } },
 ];
-const MARQUEE = ['der Bahnhof', 'die Wohnung', 'das Frühstück', 'der Kaffee', 'die Freundin', 'das Fahrrad', 'der Supermarkt', 'die Uhr', 'das Kino', 'der Urlaub', 'die Stadt', 'das Brot'];
-
-function stopDemo() { clearInterval(app.demoTimer); app.demoTimer = null; }
+const READ = [['Am', 'an + dem', 'on (the)', 'এ, -তে (দিনে)'], ['Samstag', 'der Samstag', 'Saturday; plural: die Samstage', 'শনিবার'], ['frühstücke', 'frühstücken', 'to have breakfast; ich form', 'সকালের নাস্তা করা'], ['ich', 'ich', 'I', 'আমি'], ['mit', 'mit', 'with; always takes the dative', 'সাথে'], ['meiner', 'mein', 'my; feminine, dative', 'আমার'], ['Schwester', 'die Schwester', 'sister; plural: die Schwestern', 'বোন'], ['im', 'in + dem', 'in the', '-তে, ভেতরে'], ['Café.', 'das Café', 'café; plural: die Cafés', 'ক্যাফে']];
+function demoAnswer(v) {
+  const t = v.trim().toLowerCase().replace(/[.!]+$/, '');
+  if (!t) return ['', 'Type your answer and check it.'];
+  if (t === 'trinkt') return ['good', 'Right. “Mein Bruder” is er, so the verb ends in -t.'];
+  if (t === 'trinken') return ['bad', 'Almost. That is the basic form. “Mein Bruder” is one person (er): -t, not -en.'];
+  if (t === 'trinke') return ['bad', 'Almost. That is the ich form. For er the ending is -t.'];
+  if (t === 'trinkst') return ['bad', 'Almost. That is the du form. For er the ending is -t.'];
+  return ['bad', 'Not yet. Take trink- and add the ending for er, sie, es.'];
+}
 function renderLanding() {
   document.body.classList.add('landing');
-  const L = lang();
-  const order = [L, ...LANGS.map((l) => l.code).filter((c) => c !== L)];
-  const marquee = [...MARQUEE, ...MARQUEE].map((w) => `<span lang="de">${artWrap(esc(w))}</span>`).join('');
-  view.innerHTML = `
-  <section class="hero">
-    <div class="aurora" aria-hidden="true"></div><div class="grid" aria-hidden="true"></div>
-    <div class="hero-inner">
-      <div class="fade-in">
-        <span class="eyebrow"><span class="flag-dots" aria-hidden="true"><i style="background:#111;box-shadow:0 0 0 1px rgba(255,255,255,.3)"></i><i style="background:#dd0000"></i><i style="background:#ffce00"></i></span>Netzwerk neu · A1 · Glossar</span>
-        <h1>Every Netzwerk A1 word.<br><span class="grad-text">In your language.</span></h1>
-        <p class="lead">All 1,976 glossary entries with article, plural, pronunciation and audio, plus the meaning in <span lang="bn">বাংলা</span>, <span lang="hi">हिन्दी</span>, <span lang="ar" dir="rtl">العربية</span>, <span lang="zh">中文</span> and more. Flip through cards, test yourself in short rounds and watch every chapter fill up.</p>
-        <div class="cta"><div class="gsi-wrap"><div class="gsi-slot"></div></div><a class="btn ghost" href="#how" data-scroll>See how it works</a></div>
-        <div class="gsi-msg trust" role="status"></div>
-        <div class="trust"><span>${icon('check', 15)} Free</span><span>${icon('check', 15)} No ads, no tracking</span><span>${icon('check', 15)} Progress synced to your Google account</span></div>
-        ${app.config.devLogin ? `<div class="dev-login"><b>Local test mode</b><div class="row"><input type="text" id="devname" value="learner1" aria-label="Test learner name"><button class="btn soft small" id="devgo">Sign in for testing</button></div></div>` : ''}
-      </div>
-      <div class="stage" aria-hidden="true">
-        <div class="float-card word-card">
-          <div class="wc-top"><span>${pad(214)} · Kapitel 2</span><button class="listen small" id="demo-say" tabindex="-1">${icon('vol')}</button></div>
-          <div class="wc-de" id="demo-de" lang="de"></div>
-          <div class="wc-pron" id="demo-pron"></div>
-          <div class="wc-mean"><div class="wc-lang" id="demo-lang"></div><div class="wc-text" id="demo-text"></div></div>
-        </div>
-        <div class="float-card badge-card b1"><span class="flame small-flame">${icon('flame', 18)}</span><span><span class="big">7</span> day streak</span></div>
-        <div class="float-card badge-card b2"><span class="ring ring-mini grad-ring" style="--p:90"><div></div></span><span><span class="big">18/20</span> today</span></div>
-        <div class="float-card badge-card b3">${icon('bolt', 18)}<span class="big">+10</span> XP</div>
-      </div>
-    </div>
-    <div class="marquee" aria-hidden="true"><div class="marquee-track">${marquee}</div></div>
-  </section>
-
-  <div class="wrap" id="how">
-    <div class="stats">
-      <div class="stat"><div class="num grad-text">1,976</div><div class="lbl">words and phrases, numbered like the book</div></div>
-      <div class="stat"><div class="num">12</div><div class="lbl">chapters, each with its own colour</div></div>
-      <div class="stat"><div class="num">${LANGS.length}</div><div class="lbl">meaning languages to choose from</div></div>
-      <div class="stat"><div class="num">4</div><div class="lbl">ways to test yourself</div></div>
-    </div>
-
-    <div class="section-head"><div><span class="eyebrow">What you get</span><h2>Everything one word needs, nothing it doesn’t</h2></div></div>
-    <div class="bento">
-      <div class="tile span-4 dark"><div class="icon" style="background:var(--grad)">${icon('globe', 22)}</div><h3>Meanings in your language</h3>
-        <p>Pick বাংলা, हिन्दी, اردو, العربية, 中文, Türkçe, Español or English. Cards, cues and answer options follow your choice, and English is always one glance away.</p>
-        <div class="lang-demo"><div><span lang="de"><b class="art-das">das</b> Frühstück</span><span lang="bn">সকালের নাস্তা</span></div><div><span lang="de"><b class="art-das">das</b> Frühstück</span><span lang="hi">नाश्ता</span></div><div><span lang="de"><b class="art-das">das</b> Frühstück</span><span lang="ar" dir="rtl">الفطور</span></div><div><span lang="de"><b class="art-das">das</b> Frühstück</span><span lang="zh">早餐</span></div></div></div>
-      <div class="tile span-2 grad"><div class="icon" style="background:rgba(255,255,255,.2)">${icon('bolt', 22)}</div><h3>Instant feedback</h3><p>Know straight away. Right answers glow, streaks build, and the next word is already waiting.</p></div>
-      <div class="tile span-2"><div class="icon" style="background:#2f6fed">${icon('palette', 22)}</div><h3>Colour-coded articles</h3><p>Every article has its own colour, so gender sticks visually.</p>
-        <div class="art-demo"><span class="art-der">der</span><span class="art-die">die</span><span class="art-das">das</span><span class="art-pl">Plural</span></div></div>
-      <div class="tile span-2"><div class="icon" style="background:#c8174f">${icon('vol', 22)}</div><h3>Hear every word</h3><p>German audio on every card and every question, so you learn the sound with the spelling.</p></div>
-      <div class="tile span-2"><div class="icon" style="background:#f97316">${icon('library', 22)}</div><h3>Chapter PDFs</h3><p>Printable study cards for all 12 chapters, ready to download and take anywhere.</p></div>
-      <div class="tile span-3"><div class="icon" style="background:#0f9f5a">${icon('shield', 22)}</div><h3>Honest scoring</h3><p>Your first answer counts. Peek before answering and the question is marked assisted, so your progress actually means something.</p></div>
-      <div class="tile span-3"><div class="icon" style="background:#7c3aed">${icon('sync', 22)}</div><h3>Picks up where you left off</h3><p>Every answer saves instantly. Your tests, streak and settings follow you from phone to laptop.</p></div>
-    </div>
-
-    <div class="section-head"><div><span class="eyebrow">Learning science, not gimmicks</span><h2>Built around how memory works</h2></div></div>
-    <div class="science stagger">
-      <div class="card" style="border-top-color:#c8174f"><span class="muted">${icon('brain', 22)}</span><h3>Retrieval practice</h3><p>Pulling a word out of memory strengthens it far more than re-reading. Every round makes you produce the answer.</p></div>
-      <div class="card" style="border-top-color:#ff7a3d"><span class="muted">${icon('calendar', 22)}</span><h3>Little and often</h3><p>A small daily goal and a streak make short, regular sessions the habit. Spacing beats cramming.</p></div>
-      <div class="card" style="border-top-color:#ffce00"><span class="muted">${icon('layers', 22)}</span><h3>Dual coding</h3><p>See it, hear it, read it in your language. Spelling, sound, colour and meaning get linked together.</p></div>
-      <div class="card" style="border-top-color:#0f9f5a"><span class="muted">${icon('bolt', 22)}</span><h3>Immediate feedback</h3><p>Mistakes are flagged the moment you answer, before they have time to settle in.</p></div>
-    </div>
-
-    <section class="final">
-      <div class="aurora" aria-hidden="true"></div>
-      <h2>Your first 30 words take about five minutes.</h2>
-      <p>Sign in, pick your language and start with Kapitel 1. Free, and your progress is saved.</p>
-      <div class="gsi-wrap"><div class="gsi-slot"></div></div>
-    </section>
-  </div>`;
-  $$('[data-scroll]').forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); $('#how').scrollIntoView({ behavior: calm() ? 'auto' : 'smooth' }); }; });
-  // the floating word card cycles through words and languages
-  let step = 0;
-  const show = () => {
-    const w = DEMO[Math.floor(step / 3) % DEMO.length], c = order[step % order.length];
-    const txt = $('#demo-text');
-    if (!txt) { stopDemo(); return; }
-    txt.classList.add('out');
-    setTimeout(() => {
-      if (!$('#demo-text')) return;
-      $('#demo-de').innerHTML = artWrap(esc(w.de));
-      $('#demo-pron').textContent = w.pron;
-      $('#demo-lang').textContent = langInfo(c).native;
-      txt.innerHTML = textIn(c, w.m[c]);
-      txt.classList.remove('out');
-      $('#demo-say').dataset.say = w.de;
-    }, step === 0 ? 0 : 320);
-    step++;
+  if (!$('[data-landing]')) view.innerHTML = LANDING;
+  document.documentElement.classList.remove('was-in');
+  let n = 0, code = lang();
+  const card = () => {
+    const w = DEMO[n % DEMO.length], c = w.m[code] ? code : 'en';
+    $('#demo-de').innerHTML = artWrap(esc(w.de)); $('#demo-pl').textContent = w.pl; $('#demo-pron').textContent = w.pron; $('#demo-lang').textContent = langInfo(c).native;
+    $('#demo-text').innerHTML = textIn(c, w.m[c]); $('#demo-en').parentElement.hidden = c === 'en'; $('#demo-en').textContent = w.m.en; $('#demo-say').dataset.say = w.de;
+    $('#demo-langs').innerHTML = `${LANGS.map((l) => `<button type="button" data-l="${l.code}" lang="${l.code}" class="${l.code === c ? 'on' : ''}" aria-pressed="${l.code === c}">${esc(l.native)}</button>`).join('')}<button type="button" class="nx" id="demo-next">Next word ${icon('right', 14)}</button>`;
   };
-  stopDemo(); show();
-  if (!calm()) app.demoTimer = setInterval(show, 2300);
-  if (app.config.devLogin) {
+  card();
+  $('#demo-langs').onclick = (ev) => { const b = ev.target.closest('button'); if (!b) return; if (b.dataset.l) code = b.dataset.l; else n++; card(); };
+  const s = $('#demo-read'); s.innerHTML = READ.map(([w], i) => `<button type="button" data-r="${i}" class="${i === 6 ? 'on' : ''}">${esc(w)}</button>`).join(' ');
+  s.onclick = (ev) => {
+    const b = ev.target.closest('[data-r]'); if (!b) return;
+    const [, de, en, bn] = READ[Number(b.dataset.r)]; $$('button', s).forEach((x) => x.classList.toggle('on', x === b));
+    $('#demo-word').innerHTML = `<b lang="de">${artWrap(esc(de))}</b><span lang="bn">${esc(bn)}</span><span>${esc(en)}</span>`;
+  };
+  $('#demo-ex').onsubmit = (ev) => { ev.preventDefault(); const [c, t] = demoAnswer($('#demo-in').value), o = $('#demo-out'); o.className = c; o.textContent = t; };
+  if (app.config && app.config.devLogin && !$('#devgo')) {
+    $('#devlogin').innerHTML = '<div class="dev-login"><b>Local test mode</b><div class="row"><input type="text" id="devname" value="learner1" aria-label="Test learner name"><button class="btn soft small" id="devgo">Sign in for testing</button></div></div>';
     $('#devgo').onclick = async () => {
-      try { const r = await api('POST', '/api/auth/dev-login', { name: $('#devname').value }); afterSignIn(r.user); }
-      catch (e) { $$('.gsi-msg').forEach((m) => { m.textContent = e.message; }); }
+      try { const r = await api('POST', '/api/auth/dev-login', { name: $('#devname').value }); await afterSignIn(r.user); } catch (e) { $$('.gsi-msg').forEach((m) => { m.textContent = e.message; }); }
     };
   }
-  mountGoogleButtons();
+  if (app.config) mountGoogleButtons();
 }
 
 // ================================================================== home
@@ -531,82 +471,77 @@ function histRow(h) {
   const o = h.objective, w = h.writing;
   const p = o && o.total ? Math.round(o.pct) : w && w.possible ? Math.round((100 * w.points) / w.possible) : 0;
   return `<a href="#/result/${h.id}"><span class="score-dot" style="background:${pctColor(p)}">${p}%</span>
-    <span><b>Words ${h.from}–${h.to}</b> · ${MODE_LABEL[h.mode]}${h.retryOf ? ' <span class="pill">retry</span>' : ''}<br><span class="muted small">${fmtDate(h.finishedAt)}${o && o.total ? ` · ${o.earned}/${o.total} correct` : ''}${w && w.count ? ` · writing ${w.points}/${w.possible} self-rated` : ''}</span></span>
+    <span><b>Words ${h.from}–${h.to}</b>, ${MODE_LABEL[h.mode]}${h.retryOf ? ' <span class="pill">retry</span>' : ''}<br><span class="muted small">${fmtDate(h.finishedAt)}${o && o.total ? ` · ${o.earned}/${o.total} correct` : ''}${w && w.count ? ` · writing ${w.points}/${w.possible} self-rated` : ''}</span></span>
     <span class="muted">${icon('right', 18)}</span></a>`;
 }
 
-const bookNote = (b) => { const p = local.get(`nw.page.${b}`, 0); return p ? `Continue on page ${p}` : 'Open your copy'; };
+/** One of the three big book cards. */
+function bookCard(b, plan) {
+  const B = BOOKS[b], at = local.get(`nw.page.${b}`, 0), done = plan ? plan.pages.filter((p) => p.book === b && p.page >= B.first && p.page <= B.last).length : 0, all = B.last - B.first + 1, part = partOfPage(b, at || B.first);
+  const ch = typeof part === 'number' ? app.chapters.find((c) => c.chapter === part) : null, href = `#/${b === 'kb' ? 'kursbuch' : 'uebungsbuch'}`;
+  return `<article class="bk ${b}"><h2 lang="de"><a href="${href}">${B.name}</a></h2><p>${ch ? `Kapitel ${ch.chapter}: <span lang="de">${esc(ch.title)}</span>` : partLabel(part) || 'Netzwerk neu A1'}</p>
+    <div class="bar" role="img" aria-label="${done} of ${all} pages finished"><i data-w="${((100 * done) / all).toFixed(1)}" style="width:0"></i></div><p class="bk-n">${done} of ${all} pages finished</p>
+    <a class="btn" href="${href}">${at ? `Continue on page ${at}` : 'Open the book'}</a></article>`;
+}
 async function renderHome() {
   view.innerHTML = loading('Loading your progress…');
-  const [d, plan] = await Promise.all([ensureDash(true), import('./plan.js').then((m) => m.planCard()).catch(() => ({ html: '', wire: () => {} })), loadCards(true).catch(() => null)]);
-  const goal = app.prefs.goal, today = app.today;
-  const st = streakInfo(d.days), lv = levelInfo(d.xp);
-  const first = (app.user.name || '').trim().split(/\s+/)[0] || 'there';
-  const hr = new Date().getHours();
-  const greet = hr < 11 ? 'Guten Morgen' : hr < 18 ? 'Guten Tag' : 'Guten Abend';
-  const left = Math.max(0, goal - today);
-  const week = Array.from({ length: 7 }, (_, i) => {
-    const x = new Date(); x.setDate(x.getDate() - (6 - i));
-    return { n: d.days[dayKey(x)] || 0, label: x.toLocaleDateString(undefined, { weekday: 'narrow' }), today: i === 6 };
-  });
-  const nx = d.next, nxCh = nx ? chapterOf(nx.from) : null;
-  const wotd = wordOfDay(), L = lang();
-  const resume = d.inProgress.map((a) => `<div class="note warn row"><span class="grow">${icon('pen', 16)} Unfinished test: words <b>${a.from}–${a.to}</b>, ${MODE_LABEL[a.mode]} · saved ${fmtDate(a.updatedAt)}</span>
-      <a class="btn small primary" href="#/attempt/${a.id}">Resume</a></div>`).join('');
+  const [d, plan] = await Promise.all([ensureDash(true), import('./plan.js').then((m) => m.planCard()).catch(() => ({ html: '', wire: () => {}, pages: [], next: null })), loadCards(true).catch(() => null)]);
+  const goal = app.prefs.goal, today = app.today, st = streakInfo(d.days), lv = levelInfo(d.xp), nx = d.next, nxCh = nx ? chapterOf(nx.from) : null, L = lang(), wotd = wordOfDay();
+  const first = (app.user.name || '').trim().split(/\s+/)[0] || 'there', hr = new Date().getHours(), greet = hr < 11 ? 'Guten Morgen' : hr < 18 ? 'Guten Tag' : 'Guten Abend';
+  const week = Array.from({ length: 7 }, (_, i) => { const x = new Date(); x.setDate(x.getDate() - (6 - i)); return { n: d.days[dayKey(x)] || 0, label: x.toLocaleDateString(undefined, { weekday: 'narrow' }), today: i === 6 }; });
+  const studied = app.cards ? app.vocab.filter((e) => cardState(e.id) === 'studied') : [], inCh = (c) => studied.filter((e) => e.chapter === c).length;
+  const pageDone = (b, a, z) => { let n = 0; for (const p of plan.pages) if (p.book === b && p.page >= a && p.page <= z) n++; return n; };
+  const tri = (name, cls, href, n, all, unit) => `<a class="${cls}" href="${href}" title="${n} of ${all} ${unit}"><span lang="de">${name}</span><span class="bar"><i data-w="${((100 * n) / all).toFixed(1)}" style="width:0"></i></span><span class="sr">${n} of ${all} ${unit}</span></a>`;
+  const weekCard = `<div class="card"><h2 class="h-sm">This week</h2><div class="week" role="img" aria-label="Words answered in the last 7 days: ${week.map((w) => w.n).join(', ')}">${week.map((w) => `<div class="wk ${w.today ? 'today' : ''}" title="${w.n} words"><i class="${w.n >= goal ? 'full' : w.n ? 'some' : ''}" style="height:${w.n ? Math.max(12, Math.min(100, (100 * w.n) / goal)) : 6}%"></i><span>${esc(w.label)}</span></div>`).join('')}</div>
+          <p class="small muted" style="margin:12px 0 0">Level ${lv.L}, ${(lv.need - lv.into).toLocaleString()} XP to level ${lv.L + 1}</p></div>`;
   view.innerHTML = `
-    <div class="greet fade-in"><div><h1>${greet}, ${esc(first)}.</h1>
-      <p class="muted" style="margin:6px 0 0">${today >= goal ? `Daily goal reached. ${today} words today. Anything more is a bonus.` : today ? `${left} more word${left === 1 ? '' : 's'} to reach today’s goal.` : `Your daily goal is ${goal} words. One short round does it.`}</p></div>
-      ${nx ? `<button class="btn primary" data-go-next>${icon('bolt', 18)} Continue · words ${nx.from}–${nx.to}</button>` : ''}</div>
-    ${resume ? `<div class="stack">${resume}</div>` : ''}
-    ${plan.html}
-    <div class="areas-home">${[['kursbuch', 'book', 'Kursbuch', '#8b7cf6', bookNote('kb')], ['uebungsbuch', 'pen', 'Übungsbuch', '#22b8cf', bookNote('ub')], ['hoeren', 'ear', 'Hören', '#ff7a6b', 'Listening practice'], ['mistakes', 'loop', 'Mistakes', '#e0a100', 'Your permanent log']].map(([h, i, t, c, n]) => `<a class="ah" href="#/${h}" style="--a:${c}"><span class="ahi">${icon(i, 20)}</span><span><b>${t}</b><small>${n}</small></span></a>`).join('')}</div>
-    <div class="home-grid stagger">
-      <div class="card goal-card">
-        <div class="ring grad-ring" data-p="${Math.min(100, Math.round((100 * today) / goal))}"><div><b data-count="${today}">0</b><small>of ${goal}</small></div></div>
-        <div class="grow"><div class="eyebrow">Today</div><h3 style="margin:4px 0 10px">${today >= goal ? 'Goal complete' : 'Daily goal'}</h3>
-          <div class="week" aria-label="Words answered in the last 7 days">${week.map((w) => `<div class="wk ${w.today ? 'today' : ''}" title="${w.n} words"><i class="${w.n >= goal ? 'full' : w.n ? 'some' : ''}" style="height:${w.n ? Math.max(12, Math.min(100, (100 * w.n) / goal)) : 6}%"></i><span>${esc(w.label)}</span></div>`).join('')}</div></div>
-      </div>
-      <div class="card streak">
-        <div class="flame ${st.n ? '' : 'off'}">${icon('flame', 26)}</div>
-        <div><div class="metric"><span class="big" data-count="${st.n}">0</span><span class="lbl">day streak</span></div>
-          <div class="muted small" style="margin-top:4px">${st.todayDone ? 'Today is done. See you tomorrow.' : st.n ? 'Answer one word today to keep it going.' : 'Answer a word today to start one.'}</div></div>
-      </div>
-      <div class="card continue-card">
-        <span class="eyebrow" style="color:rgba(255,255,255,.8)">Next up</span>
-        ${nx ? `<h3>Words ${nx.from}–${nx.to}</h3><p style="margin:0;opacity:.9">Kapitel ${nxCh.chapter} · ${esc(nxCh.title)}</p>
-          <div class="row"><button class="btn" data-go-next>Start round</button><a class="small" style="color:#fff;text-decoration:underline" href="#/test?from=${nx.from}&to=${nx.to}">Other format</a></div>`
-        : `<h3>Every word practised!</h3><p style="margin:0;opacity:.9">Retest a chapter to turn practised words into learned ones.</p><a class="btn" href="#/test">Choose a range</a>`}
-      </div>
-      <div class="card metric"><span class="lbl">Practised</span><span class="big"><span data-count="${d.practised}">0</span><span class="muted" style="font-size:18px"> / ${d.total.toLocaleString()}</span></span>
-        <div class="bar"><i data-w="${((100 * d.practised) / d.total).toFixed(2)}" style="width:0"></i></div></div>
-      <div class="card metric"><span class="lbl">Learned</span><span class="big"><span data-count="${d.learned}">0</span><span class="muted" style="font-size:18px"> / ${d.total.toLocaleString()}</span></span>
-        <div class="bar learned"><i data-w="${((100 * d.learned) / d.total).toFixed(2)}" style="width:0"></i></div>
-        <span class="muted small" title="${esc(d.learnedRule)}">Two correct unaided answers on two tests.</span></div>
-      <div class="card metric"><span class="lbl">${icon('trophy', 14)} Level</span><span class="big">${lv.L}</span>
-        <div class="bar"><i data-w="${((100 * lv.into) / lv.need).toFixed(1)}" style="width:0"></i></div><span class="muted small">${d.xp.toLocaleString()} XP · ${(lv.need - lv.into).toLocaleString()} to level ${lv.L + 1}</span></div>
-    </div>
+    <div class="greet"><div><h1><span lang="de">${greet}</span>, ${esc(first)}.</h1>
+      <p>${plan.next ? `Next in your plan: <a href="${plan.next.href}">${esc(plan.next.title)}</a>, about ${plan.next.minutes} minutes.` : today >= goal ? 'You reached your word goal for today.' : 'Open a book and carry on where you stopped.'}</p></div>
+      <div class="facts"><div><b data-count="${st.n}">0</b><span>day streak</span></div><div><b><span data-count="${today}">0</span>/${goal}</b><span>words today</span></div></div></div>
+    ${d.inProgress.length ? `<div class="stack">${d.inProgress.map((a) => `<div class="note warn row"><span class="grow">Unfinished test: words <b>${a.from}–${a.to}</b>, ${MODE_LABEL[a.mode]}, saved ${fmtDate(a.updatedAt)}</span><a class="btn small" href="#/attempt/${a.id}">Resume</a></div>`).join('')}</div>` : ''}
+    <div class="three-books">${bookCard('kb', plan)}${bookCard('ub', plan)}
+      <article class="bk gl"><h2 lang="de"><a href="#/learn">Glossar</a></h2><p>${nxCh ? `Kapitel ${nxCh.chapter}: <span lang="de">${esc(nxCh.title)}</span>` : 'All 12 chapters'}</p>
+        <div class="bar" role="img" aria-label="${studied.length} of ${d.total} words studied"><i data-w="${((100 * studied.length) / d.total).toFixed(2)}" style="width:0"></i></div><p class="bk-n">${studied.length.toLocaleString()} of ${d.total.toLocaleString()} words studied</p>
+        <a class="btn" href="#/learn${nx ? `?from=${nx.from}&to=${nx.to}` : ''}">${nx ? `Learn words ${nx.from}–${nx.to}` : 'Review the cards'}</a></article></div>
+    <div class="today-grid"><div class="stack side">${plan.html}${plan.empty ? weekCard : ''}</div>
+      <div class="stack side">
+        <div class="card"><h2 class="h-sm">Practice</h2><div class="plist">
+          ${nx ? `<button data-go-next><span class="grow"><b>Test words ${nx.from}–${nx.to}</b><small>One question per word, about 5 minutes</small></span>${icon('right', 18)}</button>` : `<a href="#/test"><span class="grow"><b>Test a chapter again</b><small>You have practised every word</small></span>${icon('right', 18)}</a>`}
+          <a href="#/hoeren"><span class="grow"><b lang="de">Hören</b><small>Listening sets and dictation</small></span>${icon('right', 18)}</a>
+          <a href="#/mistakes"><span class="grow"><b>Mistakes</b><small>What went wrong, and why</small></span>${icon('right', 18)}</a></div></div>
+        ${plan.empty ? '' : weekCard}
+      </div></div>
 
-    <div class="section-head"><h2>Word of the day</h2></div>
-    <div class="card wotd" style="--c:${chColor(wotd.chapter)}">
-      <div><div class="muted small">${pad(wotd.id)} · Kapitel ${wotd.chapter}</div><div class="w" lang="de">${deHtml(headword(wotd))}</div><div class="muted">${esc(wotd.pron)}</div></div>
-      <button class="listen" data-listen="${wotd.id}" aria-label="Listen">${icon('vol')}</button>
-      <div style="grid-column:1/-1">${fieldsHtml([...plRows(wotd), meanRow(wotd, L), ...(L !== 'en' ? [['English', esc(wotd.en)]] : []), ['Use', esc(wotd.ctx), 'is-use'], exRow(wotd)])}</div>
-    </div>
-
-    <div class="section-head"><div><h2>Chapters</h2><p class="muted" style="margin:4px 0 0">The ring shows words learned. Tap a chapter to study it.</p></div></div>
-    <div class="chapters stagger">${d.chapters.map((c) => {
-      const p = Math.round((100 * c.learned) / c.total);
-      return `<a class="chap" href="#/learn?ch=${c.chapter}" style="--c:${chColor(c.chapter)}"><span class="k">Kapitel ${c.chapter}</span>
-        <span class="mini-ring" data-p="${p}"><span>${p}%</span></span><span class="t">${esc(c.title)}</span>
-        <span class="r">${c.learned}/${c.total} learned · ${c.practised} practised</span></a>`;
+    <div class="section-head"><h2>12 chapters, three books</h2></div>
+    <div class="chapters">${d.chapters.map((c) => {
+      const range = (b) => { const own = BOOKS[b].parts.find((x) => x[0] === c.chapter); return [own[1], own[2]]; }, [ka, kz] = range('kb'), [ua, uz] = range('ub');
+      return `<section class="chap"><div class="k">${c.chapter}</div><h3 class="t" lang="de">${esc(c.title)}</h3><div class="tri">${tri('Kursbuch', 'b-kb', `#/kursbuch?p=${ka}`, pageDone('kb', ka, kz), kz - ka + 1, 'pages finished')}${tri('Übungsbuch', 'b-ub', `#/uebungsbuch?p=${ua}`, pageDone('ub', ua, uz), uz - ua + 1, 'pages finished')}${tri('Glossar', 'b-gl', `#/learn?ch=${c.chapter}`, inCh(c.chapter), c.total, 'words studied')}</div></section>`;
     }).join('')}</div>
 
-    <div class="section-head"><h2>Recent tests</h2>${d.history.length ? `<span class="muted">${d.testsCompleted} completed</span>` : ''}</div>
-    ${d.history.length ? `<div class="hist">${d.history.slice(0, 6).map(histRow).join('')}</div>` : `<div class="card empty">${icon('test', 28)}<p>No tests yet. Your first round takes about five minutes.</p>${nx ? '<button class="btn primary" data-go-next>Start with words 1–30</button>' : ''}</div>`}
-    ${d.history.length > 6 ? `<details class="custom"><summary>Show all ${d.history.length}</summary><div class="hist" style="margin-top:8px">${d.history.slice(6).map(histRow).join('')}</div></details>` : ''}`;
+    <div class="two" style="margin-top:44px"><div><div class="section-head" style="margin-top:0"><h2>Recent tests</h2>${d.testsCompleted ? `<span class="muted">${d.testsCompleted} finished</span>` : ''}</div>
+      ${d.history.length ? `<div class="hist">${d.history.slice(0, 5).map(histRow).join('')}</div>${d.history.length > 5 ? `<details class="custom"><summary>Show all ${d.history.length}</summary><div class="hist" style="margin-top:8px">${d.history.slice(5).map(histRow).join('')}</div></details>` : ''}` : '<p class="muted">No tests yet. The first round takes about five minutes.</p>'}</div>
+      <div><div class="section-head" style="margin-top:0"><h2>Word of the day</h2></div><div class="card wotd"><div><div class="wd" lang="de">${deHtml(headword(wotd))}</div><div class="muted">${esc(wotd.pron)}</div></div>${listenBtn(wotd)}
+        <div style="grid-column:1/-1">${fieldsHtml([...plRows(wotd), meanRow(wotd, L), ...(L !== 'en' ? [['English', esc(wotd.en)]] : []), exRow(wotd)])}</div></div></div></div>`;
   plan.wire(() => route({ keepScroll: true }));
   $$('[data-go-next]').forEach((b) => { b.onclick = () => startTest(nx, local.get('nw.mode', 'mc'), b); });
   animateIn();
+}
+
+// ================================================================== practice: tests, listening and mistakes side by side
+async function renderPractice() {
+  view.innerHTML = loading('Loading…');
+  const [d, p, m] = await Promise.all([ensureDash(true), api('GET', '/api/plan').catch(() => ({ tasks: [] })), api('GET', '/api/mistakes').catch(() => ({ open: 0, total: 0 }))]);
+  const nx = d.next, sets = p.tasks.filter((t) => t.id.startsWith('ho:') && t.status === 'done').length, all = app.chapters.length * 3;
+  view.innerHTML = `${practiceTabs('all')}<div class="section-head" style="margin-top:0"><h1>Practice</h1></div>
+    <div class="panels">
+      <section class="panel"><h2>Tests</h2><p>Any range of words, four formats. Your first answer counts.</p><div class="big">${d.testsCompleted}</div><small>${d.testsCompleted === 1 ? 'test finished' : 'tests finished'}</small>
+        ${nx ? `<button class="btn" data-go-next>Test words ${nx.from}–${nx.to}</button>` : ''}<a class="link" href="#/test">Choose words and format</a></section>
+      <section class="panel"><h2 lang="de">Hören</h2><p>Listening sets for every chapter, dictation, and your own book recordings.</p><div class="big">${sets}<span class="of">/${all}</span></div><small>sets finished</small>
+        <a class="btn" href="#/hoeren">Start listening</a><a class="link" href="#/hoeren?own=1">Add book recordings</a></section>
+      <section class="panel"><h2>Mistakes</h2><p>Every wrong answer from tests, books and listening, until you say you understand it.</p><div class="big">${m.open}</div><small>still open${m.total ? `, ${m.total} answers in the log` : ''}</small>
+        ${m.open ? '<a class="btn" href="#/mistakes?practise=open">Practise them</a><a class="link" href="#/mistakes">Open the log</a>' : '<a class="btn soft" href="#/mistakes">Open the log</a>'}</section>
+    </div>`;
+  $$('[data-go-next]').forEach((b) => { b.onclick = () => startTest(nx, local.get('nw.mode', 'mc'), b); });
 }
 
 async function startTest(range, mode, btn) {
@@ -640,27 +575,26 @@ async function renderLearn(params) {
   if (!r.ok) { view.innerHTML = `<div class="note bad">${esc(r.error)}</div>`; return; }
   const c0 = chapterOf(r.from);
   const isChapter = !whole && !words && c0 && r.from === c0.first && r.to === c0.last;
+  if (['cards', 'list'].includes(params.get('v'))) local.set('nw.learnView', params.get('v'));
   const mode = local.get('nw.learnView', 'cards');
   const native = langInfo(lang()).native;
   LS.filter = FILTERS.some(([k]) => k === params.get('f')) ? params.get('f') : 'all';
   LS.all = words ? app.cards.words.map(wordCard) : app.vocab.filter((v) => v.id >= r.from && v.id <= r.to);
   const base = whole ? 'ch=all' : isChapter ? `ch=${c0.chapter}` : `from=${r.from}&to=${r.to}`, count = (f) => (f === 'words' ? app.cards.words.length : words ? (f === 'all' ? '' : '') : LS.all.filter((e) => fits(e, f)).length);
   view.innerHTML = `
-    <div class="section-head" style="margin-top:0"><div><span class="eyebrow" style="color:${whole || words ? 'var(--primary)' : chColor(c0.chapter)}">Cards${whole || words ? '' : ` · Kapitel ${c0.chapter}`}</span>
-      <h1>${words ? 'My words' : whole ? 'All chapters' : isChapter ? esc(c0.title) : `Words ${r.from}–${r.to}`}</h1><p class="muted" style="margin:6px 0 0">${words ? 'Words you saved from your books' : `${pad(r.from)}–${pad(r.to)} · ${r.count} words`}</p></div>
-      <div class="row"><div class="seg" id="lview"><button data-v="cards" class="${mode === 'cards' ? 'on' : ''}">${icon('learn', 15)} Cards</button><button data-v="list" class="${mode === 'list' ? 'on' : ''}">${icon('grid', 15)} List</button></div>
-        ${whole || words ? '' : `<a class="btn primary" href="#/test?${isChapter ? `ch=${c0.chapter}` : `from=${r.from}&to=${r.to}`}">${icon('test', 17)} Test these</a>`}</div></div>
-    <div class="scroller" aria-label="Chapters"><a class="tabchip ${whole ? 'on' : ''}" href="#/learn?ch=all${LS.filter !== 'all' && !words ? `&f=${LS.filter}` : ''}">All</a>${app.chapters.map((c) => `<a class="tabchip ${isChapter && c.chapter === c0.chapter ? 'on' : ''}" style="--c:${chColor(c.chapter)}" href="#/learn?ch=${c.chapter}${LS.filter !== 'all' && !words ? `&f=${LS.filter}` : ''}"><span class="dot" style="background:${chColor(c.chapter)}"></span> Kap. ${c.chapter}</a>`).join('')}</div>
+    ${glossarTabs(mode)}
+    <div class="section-head" style="margin-top:0"><div><h1>${words ? 'My words' : whole ? 'All chapters' : isChapter ? `<span lang="de">${esc(c0.title)}</span>` : `Words ${r.from}–${r.to}`}</h1><p class="muted" style="margin:6px 0 0">${words ? 'Words you saved from your books' : `${isChapter ? `Kapitel ${c0.chapter}, words` : whole ? 'Words' : `Kapitel ${c0.chapter}, words`} ${r.from.toLocaleString()} to ${r.to.toLocaleString()}`}</p></div>
+      ${whole || words ? '' : `<a class="btn" href="#/test?${isChapter ? `ch=${c0.chapter}` : `from=${r.from}&to=${r.to}`}">Test these words</a>`}</div>
+    <div class="gl-tools"><div class="scroller" role="group" aria-label="Chapters"><a class="tabchip ${whole ? 'on' : ''}" href="#/learn?ch=all${LS.filter !== 'all' && !words ? `&f=${LS.filter}` : ''}">All</a>${app.chapters.map((c) => `<a class="tabchip ${isChapter && c.chapter === c0.chapter ? 'on' : ''}" title="${esc(c.title)}" aria-label="Kapitel ${c.chapter}: ${esc(c.title)}" href="#/learn?ch=${c.chapter}${LS.filter !== 'all' && !words ? `&f=${LS.filter}` : ''}">${c.chapter}</a>`).join('')}</div>
+      <div class="search">${icon('search', 18)}<input type="search" id="lq" placeholder="Search ${app.vocab.length.toLocaleString()} words" aria-label="Search all words in German, English or ${esc(native)}"></div></div>
     <div class="fbar" role="group" aria-label="Show cards">${FILTERS.map(([f, t]) => `<a class="fchip ${LS.filter === f ? 'on' : ''} f-${f}" ${LS.filter === f ? 'aria-current="true"' : ''} href="#/learn?${f === 'words' ? 'f=words' : `${base}${f === 'all' ? '' : `&f=${f}`}`}">${t} <b data-n="${f}">${count(f)}</b></a>`).join('')}</div>
-    <p class="small muted" style="margin:0 0 12px">A card counts as studied when you press “I know this” or answer it right in a test without peeking. Looking at it is not enough.</p>
-    <div class="toolbar"><div class="search grow">${icon('search', 18)}<input type="search" id="lq" placeholder="Search all ${app.vocab.length.toLocaleString()} words in German, English or ${esc(native)}" aria-label="Search words"></div></div>
     <div id="lbody"></div>`;
   LS.list = LS.filter === 'all' || words ? LS.all : LS.all.filter((e) => fits(e, LS.filter)); // the session keeps its cards while their status changes
   LS.i = Math.max(0, Math.min(Number(params.get('i')) || 0, LS.list.length - 1));
   LS.flipped = false; LS.shown = 60; LS.query = '';
   LS.counts = () => { $$('[data-n]').forEach((b) => { if (!words || b.dataset.n === 'words') b.textContent = count(b.dataset.n); }); };
   const draw = LS.draw = () => (local.get('nw.learnView', 'cards') === 'cards' && !LS.query ? drawDeck() : drawList());
-  $$('#lview button').forEach((b) => { b.onclick = () => { local.set('nw.learnView', b.dataset.v); $$('#lview button').forEach((x) => x.classList.toggle('on', x === b)); draw(); }; });
+  $$('.subnav [data-sub="cards"], .subnav [data-sub="list"]').forEach((b) => { b.onclick = (ev) => { ev.preventDefault(); local.set('nw.learnView', b.dataset.sub); $$('.subnav a').forEach((x) => x.classList.toggle('on', x === b)); draw(); }; });
   $('#lq').oninput = (ev) => {
     const q = ev.target.value.trim().toLowerCase();
     LS.query = q.length >= 2 ? q : '';
@@ -703,7 +637,7 @@ function drawDeck() {
   const left = LS.list.filter((x) => cardState(x.id) === 'new').length, k = cardState(e.id);
   $('#lbody').innerHTML = `<div class="deck">
     <div class="bar" style="width:min(620px,100%)"><i style="width:${((100 * (LS.i + 1)) / LS.list.length).toFixed(1)}%"></i></div>
-    <div class="flip ${LS.flipped ? 'flipped' : ''}" id="flip" tabindex="0" role="button" aria-label="Flip card" style="--c:${chColor(e.chapter || 5)}"><div class="flip-inner">
+    <div class="flip ${LS.flipped ? 'flipped' : ''}" id="flip" tabindex="0" role="button" aria-label="Flip card"><div class="flip-inner">
       <div class="face front">
         <div class="meta"><span class="num">${e.custom ? 'My word' : pad(e.id)}</span><span>${statePill(e.id)} ${refText(e)}</span></div>
         <div class="de-big" lang="de">${deHtml(headword(e))}</div>
@@ -723,7 +657,7 @@ function drawDeck() {
       <button class="btn soft" id="dflip">${icon('sync', 17)} Flip</button>
       <button class="btn soft" id="dnext" ${LS.i === LS.list.length - 1 ? 'disabled' : ''} aria-label="Next card">${icon('right')}</button>
     </div>
-    <p class="keyhint">${left} not studied yet in this set${k !== 'new' ? ' · <button class="link" id="rnew">set back to “not studied”</button>' : ''}<br>Space to flip · 1 I know this · 2 Needs revision · ← → to move · L to listen</p>
+    <p class="keyhint"><span>${left} not studied yet in this set.${k !== 'new' ? ' <button class="link" id="rnew">Set back to “not studied”</button>' : ''}</span><span class="keys">Space flips, 1 I know this, 2 needs revision, arrows move, L listens.</span></p>
   </div>`;
   $('#flip').onclick = flip;
   $('#dflip').onclick = flip;
@@ -753,10 +687,10 @@ function drawList() {
 
 // ================================================================== test setup
 const FORMATS = [
-  ['mc', 'grid', '#c8174f', 'Pick the meaning, the German word or the article from four options.'],
-  ['short', 'type', '#f97316', 'Type the German (with article) or the English meaning.'],
-  ['writing', 'pen', '#7c3aed', 'Write your own sentence, compare with a model, rate yourself.'],
-  ['mixed', 'shuffle', '#0f9f5a', 'A mix of all three across the words.'],
+  ['mc', 'grid', 'Pick the meaning, the German word or the article from four options.'],
+  ['short', 'type', 'Type the German (with article) or the English meaning.'],
+  ['writing', 'pen', 'Write your own sentence, compare with a model, rate yourself.'],
+  ['mixed', 'shuffle', 'A mix of all three across the words.'],
 ];
 async function renderSetup(params) {
   view.innerHTML = loading();
@@ -772,12 +706,12 @@ async function renderSetup(params) {
   let mode = local.get('nw.mode', 'mc');
   const allBlocks = blocks(30, app.vocab.length);
   view.innerHTML = `
-    <div class="section-head" style="margin-top:0"><div><span class="eyebrow">Test</span><h1>Set up a round</h1><p class="muted" style="margin:6px 0 0">One question per word. Your first answer is the one that counts.</p></div></div>
+    ${practiceTabs('test')}<div class="section-head" style="margin-top:0"><div><h1>New test</h1><p class="muted" style="margin:6px 0 0">One question per word. Your first answer is the one that counts.</p></div></div>
     ${inProg.map((a) => `<div class="note warn row" style="margin-bottom:8px"><span class="grow">${icon('pen', 16)} Unfinished: words <b>${a.from}–${a.to}</b>, ${MODE_LABEL[a.mode]}, ${a.answered}/${a.questionCount} answered</span>
       <a class="btn small primary" href="#/attempt/${a.id}">Resume</a><button class="btn small danger" data-discard="${a.id}">Discard</button></div>`).join('')}
     <div class="steps">
       <div class="card"><div class="step-h"><span class="step-n">1</span><h3>Choose the words</h3></div>
-        <div class="scroller" id="chchips">${app.chapters.map((c) => `<button class="tabchip" data-chap="${c.chapter}"><span class="dot" style="background:${chColor(c.chapter)}"></span> Kap. ${c.chapter}</button>`).join('')}</div>
+        <div class="scroller" id="chchips">${app.chapters.map((c) => `<button class="tabchip" data-chap="${c.chapter}" title="${esc(c.title)}" aria-label="Kapitel ${c.chapter}: ${esc(c.title)}">${c.chapter}</button>`).join('')}</div>
         <div id="chinfo" class="muted small" style="margin:2px 0 10px"></div>
         <div class="blocks" id="blocks"></div>
         <details class="custom" id="custom"><summary>Custom range</summary>
@@ -790,10 +724,10 @@ async function renderSetup(params) {
           </div></details>
       </div>
       <div class="card"><div class="step-h"><span class="step-n">2</span><h3>Choose the format</h3></div>
-        <div class="formats">${FORMATS.map(([m, ic, col, d]) => `<button class="fmt ${m === mode ? 'on' : ''}" data-mode="${m}" aria-pressed="${m === mode}"><span class="ic" style="background:${col}">${icon(ic, 20)}</span><b>${MODE_LABEL[m]}</b><span>${d}</span></button>`).join('')}</div>
+        <div class="formats">${FORMATS.map(([m, ic, d]) => `<button class="fmt ${m === mode ? 'on' : ''}" data-mode="${m}" aria-pressed="${m === mode}"><span class="ic">${icon(ic, 24)}</span><b>${MODE_LABEL[m]}</b><span>${d}</span></button>`).join('')}</div>
       </div>
     </div>
-    <div class="summary"><div class="grow" id="rinfo"></div><button class="btn primary" id="start">${icon('bolt', 18)} Start</button></div>`;
+    <div class="summary"><div class="grow" id="rinfo"></div><button class="btn primary" id="start">Start the test</button></div>`;
   $$('[data-discard]').forEach((b) => {
     b.onclick = async () => {
       if (!confirm('Discard this unfinished test? Completed tests are never deleted.')) return;
@@ -806,14 +740,14 @@ async function renderSetup(params) {
   const drawBlocks = () => {
     const c = app.chapters.find((x) => x.chapter === chap) || app.chapters[0];
     $$('#chchips [data-chap]').forEach((b) => b.classList.toggle('on', Number(b.dataset.chap) === c.chapter));
-    $('#chinfo').innerHTML = `Kapitel ${c.chapter} · ${esc(c.title)} · ${pad(c.first)}–${pad(c.last)} · <a href="#" id="wholech">whole chapter (${c.total} words)</a>`;
+    $('#chinfo').innerHTML = `Kapitel ${c.chapter}: ${esc(c.title)}, words ${c.first} to ${c.last}. <a href="#" id="wholech">Take the whole chapter (${c.total} words)</a>`;
     const bl = allBlocks.filter((b) => b.to >= c.first && b.from <= c.last);
     const cur = current();
     $('#blocks').innerHTML = bl.map((b) => {
       let p = 0, l = 0;
       for (let i = b.from; i <= b.to; i++) { if (prac.has(i)) p++; if (learned.has(i)) l++; }
       const n = b.to - b.from + 1, on = cur.ok && cur.from === b.from && cur.to === b.to;
-      return `<button class="blk ${on ? 'on' : ''} ${l === n ? 'done' : ''}" data-b="${b.from}-${b.to}" style="--c:${chColor(chapterOf(b.from).chapter)}"><b>${b.from}–${b.to}</b><small>${l === n ? 'all learned' : p ? `${p}/${n} practised` : 'new'}</small><span class="fill" style="width:${((100 * p) / n).toFixed(0)}%"></span></button>`;
+      return `<button class="blk ${on ? 'on' : ''} ${l === n ? 'done' : ''}" data-b="${b.from}-${b.to}"><b>${b.from}–${b.to}</b><small>${l === n ? 'all learned' : p ? `${p}/${n} practised` : 'new'}</small><span class="fill" style="width:${((100 * p) / n).toFixed(0)}%"></span></button>`;
     }).join('');
     $$('#blocks [data-b]').forEach((b) => { b.onclick = () => { const [f, t] = b.dataset.b.split('-').map(Number); sel = { from: f, to: t }; custom = null; syncInputs(); upd(); }; });
     $('#wholech').onclick = (ev) => { ev.preventDefault(); sel = { from: c.first, to: c.last }; custom = null; syncInputs(); upd(); };
@@ -827,7 +761,7 @@ async function renderSetup(params) {
     const r = current();
     const L = langInfo(lang());
     $('#rinfo').innerHTML = r.ok
-      ? `<b>Words ${esc(r.label)}</b> · ${r.count} question${r.count === 1 ? '' : 's'} · ${MODE_LABEL[mode]}<br><span class="muted small">Meanings in <span lang="${L.code}">${esc(L.native)}</span> · about ${Math.max(1, Math.round(r.count * (mode === 'writing' ? 0.75 : 0.2)))} min</span>`
+      ? `<b>Words ${esc(r.label)}</b>, ${r.count} question${r.count === 1 ? '' : 's'}, ${MODE_LABEL[mode]}<br><span class="muted small">Meanings in <span lang="${L.code}">${esc(L.native)}</span>, about ${Math.max(1, Math.round(r.count * (mode === 'writing' ? 0.75 : 0.2)))} min</span>`
       : `<span style="color:var(--bad)">${esc(r.error)}</span>`;
     $('#start').disabled = !r.ok;
     drawBlocks();
@@ -944,13 +878,13 @@ function drawAttempt() {
   if (s.assisted) note += `<div class="note warn">${icon('eye', 16)} Assisted: the answer was shown before you answered, so this one earns no points. Still worth practising.</div>`;
   if (committed && q.format !== 'writing') {
     const ok = s.first.correct;
-    note += `<div class="note ${ok ? 'good' : 'bad'}"><b>${ok ? PRAISE[q.index % PRAISE.length] : 'Not quite.'}</b> ${q.format === 'mc' ? (ok ? '' : `The answer is <b>${textIn(q.kind === 'german' || q.kind === 'article' ? 'de' : (q.optionLang || 'en'), q.options[q.correctIndex])}</b>.`) : esc(fb.feedback)}</div>`;
+    note += `<div class="note ${ok ? 'good' : 'bad'}"><b>${ok ? PRAISE[q.index % PRAISE.length] : 'Not quite.'}</b> ${q.format === 'mc' ? (ok ? '' : `The answer is <b>${textIn(q.kind === 'german' || q.kind === 'article' ? 'de' : (q.optionLang || 'en'), q.options[q.correctIndex])}</b>.${whyHtml(whyWrong(app.byId.get(q.entryId), q.options[Number(s.first.value)], app.vocab, q.kind))}`) : esc(fb.feedback)}</div>`;
   }
   if (committed && q.format === 'writing') note += `<div class="note good">Sentence saved. Now press <b>Show answer</b> to compare it with a model sentence and rate yourself.</div>`;
   if (T.practiceMsg && T.practiceMsg.i === q.index) note += `<div class="note ${T.practiceMsg.ok ? 'good' : 'bad'}">Practice check: ${esc(T.practiceMsg.text)} <span class="muted">(your score keeps your first answer)</span></div>`;
 
   const aLang = answerLang(q);
-  const reveal = shown ? `<div class="answer fade-in"><div class="eyebrow">Answer</div>
+  const reveal = shown ? `<div class="answer fade-in"><b>Answer</b>
       <div class="cue" style="font-size:clamp(22px,3vw,30px);margin:6px 0 12px">${q.format === 'writing' ? `<span lang="de">${esc(q.answerText)}</span>` : aLang === 'de' ? `<span lang="de">${deHtml(q.answerText)}</span>` : textIn(aLang, q.answerText)}</div>
       ${vcard(e)}
       ${q.format === 'writing' ? `<div class="selfcheck" style="margin-top:12px"><b>Self-check</b> <span class="muted small">1 point each</span>
@@ -963,12 +897,12 @@ function drawAttempt() {
 
   view.innerHTML = `
     <div class="test-top">
-      <a class="chip-btn icon-only" href="#/" aria-label="Leave the test (your answers are saved)" title="Leave (answers are saved)">${icon('x', 18)}</a>
+      <a class="chip-btn icon-only" href="#/practice" aria-label="Leave the test (your answers are saved)" title="Leave (answers are saved)">${icon('x', 18)}</a>
       <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${answered}" aria-label="Answered"><i style="width:${((100 * answered) / total).toFixed(1)}%"></i></div>
       <span class="combo" aria-live="polite">${T.combo >= 2 ? `${icon('flame', 15)} ${T.combo} in a row` : ''}</span>
       <button class="btn small ${allDone ? 'primary' : 'ghost'}" id="finish-top">Finish</button>
     </div>
-    <div class="qcard" id="qcard" style="--c:${chColor(e.chapter)}">
+    <div class="qcard" id="qcard">
       <div class="qmeta"><span>Question <b>${T.cur + 1}</b> of ${total} · <span class="vno">${pad(q.entryId)}</span></span>
         <span>${app.today != null ? `${icon('flame', 13)} ${app.today}/${app.prefs.goal} today · ` : ''}<span id="savestate">${icon('check', 13)} Saved</span></span></div>
       <div class="prompt">${esc(q.prompt)}</div>${cue}${body}
@@ -979,13 +913,13 @@ function drawAttempt() {
         ${!committed && !shown ? '<span class="keyhint">Peeking first marks the question as assisted.</span>' : ''}
         <span class="grow"></span>
         <button class="btn soft" id="prev" ${T.cur === 0 ? 'disabled' : ''} aria-label="Previous question">${icon('left')}</button>
-        ${last || allDone ? `<button class="btn ${allDone ? 'primary' : 'soft'}" id="finish">${icon('trophy', 17)} Finish test</button>` : ''}
+        ${last || allDone ? `<button class="btn ${allDone ? 'primary' : 'soft'}" id="finish">Finish test</button>` : ''}
         ${!last ? `<button class="btn ${committed ? 'primary' : 'soft'}" id="next">Next ${icon('right', 18)}</button>` : ''}
       </div>
-      <p class="keyhint" style="margin:12px 0 0">${q.format === 'mc' ? 'Keys 1–4 to answer · ' : ''}Enter for next · ← → to move</p>
+      <p class="keyhint" style="margin:12px 0 0">${q.format === 'mc' ? 'Keys 1–4 answer, ' : ''}Enter goes on, arrows move.</p>
     </div>
-    <details class="custom" style="margin-top:14px"><summary>All questions · ${answered}/${total} answered</summary>
-      <div class="qnav">${a.questions.map((x, i) => `<button class="${navClass(x)} ${i === T.cur ? 'cur' : ''}" data-go="${i}" title="Question ${i + 1} · ${pad(x.entryId)}">${i + 1}</button>`).join('')}</div></details>`;
+    <details class="custom" style="margin-top:14px"><summary>All questions (${answered} of ${total} answered)</summary>
+      <div class="qnav">${a.questions.map((x, i) => `<button class="${navClass(x)} ${i === T.cur ? 'cur' : ''}" data-go="${i}" title="Question ${i + 1}, word ${x.entryId}">${i + 1}</button>`).join('')}</div></details>`;
   wireAttempt(q, e, s);
 }
 
@@ -1144,7 +1078,7 @@ async function renderResult(id) {
       <div class="prompt" style="font-size:15px">${esc(q.prompt)}</div>
       ${q.cueDe ? `<div lang="de"><b>${deHtml(q.cueDe)}</b></div>` : ''}${cn ? `<div>${textIn(qLang, cn)}</div>${qLang !== 'en' ? `<div class="muted">${esc(q.cueEn)}</div>` : ''}` : ''}
       ${q.format === 'mc' ? `<ol type="A">${q.options.map((op) => `<li>${textIn(q.kind === 'german' || q.kind === 'article' ? 'de' : (q.optionLang || 'en'), op)}</li>`).join('')}</ol>` : ''}
-      <p>Your first answer: <b>${esc(given)}</b>${fbt ? ` · ${esc(fbt)}` : ''}${s.assisted ? ' <span class="pill warn">assisted</span>' : ''}</p>
+      <p>Your first answer: <b>${esc(given)}</b>${fbt ? ` · ${esc(fbt)}` : ''}${q.format === 'mc' && s.first && !s.first.correct ? whyHtml(whyWrong(e, given, app.vocab, q.kind)) : ''}${s.assisted ? ' <span class="pill warn">assisted</span>' : ''}</p>
       ${s.latest && s.first && s.latest !== s.first.value && q.format !== 'mc' ? `<p class="muted">Later practice answer: ${esc(s.latest)}</p>` : ''}
       <button class="btn small soft" data-rv="${x.index}">${icon('eye', 15)} Show answer</button>
       <div class="answer hidden" id="rv${x.index}"><b>Answer:</b> <span lang="de">${esc(q.format === 'writing' ? `Model sentence: ${q.answerText}` : q.answerText)}</span><div style="margin-top:10px">${vcard(e)}</div></div>
@@ -1152,8 +1086,8 @@ async function renderResult(id) {
   }).join('');
   view.innerHTML = `
     <div class="card result-hero fade-in">
-      <div class="ring grad-ring big-ring" data-p="${pct}"><div><b>${pct}%</b><small>${o.total ? `${o.earned}/${o.total} correct` : `${w.points}/${w.possible} pts`}</small></div></div>
-      <div><div class="eyebrow">Words ${a.from}–${a.to} · ${MODE_LABEL[a.mode]}${a.retryOf ? ' · retry' : ''}</div>
+      <div class="ring big-ring" data-p="${pct}"><div><b>${pct}%</b><small>${o.total ? `${o.earned}/${o.total} correct` : `${w.points}/${w.possible} pts`}</small></div></div>
+      <div><p class="muted" style="margin:0 0 4px">Words ${a.from}–${a.to}, ${MODE_LABEL[a.mode]}${a.retryOf ? ', retry' : ''}</p>
         <div class="verdict">${verdict}</div><p class="muted" style="margin:6px 0 14px">${sub}</p>
         <div class="row">
           ${o.total ? `<span class="pill good">${icon('check', 12)} ${o.earned} correct</span><span class="pill bad">${o.wrong.length} wrong</span>${o.assisted.length ? `<span class="pill warn">${o.assisted.length} assisted</span>` : ''}${o.skipped.length ? `<span class="pill">${o.skipped.length} skipped</span>` : ''}` : ''}
@@ -1161,7 +1095,7 @@ async function renderResult(id) {
         </div>
         <div class="row" style="margin-top:16px"><button class="btn primary" id="retry">${icon('sync', 17)} Retry this test</button>
           ${nx ? `<button class="btn soft" id="cont">Next words ${nx.from}–${nx.to} ${icon('right', 17)}</button>` : '<a class="btn soft" href="#/test">Review a range</a>'}
-          <a class="btn ghost" href="#/">Home</a></div>
+          <a class="btn ghost" href="#/">Today</a></div>
         <p class="muted small" style="margin:12px 0 0">Finished ${fmtDate(a.finishedAt)}. One point per correct first answer given without peeking.${w.count ? ' Writing is self-assessed, not marked by a teacher.' : ''}</p>
       </div>
     </div>
@@ -1188,10 +1122,10 @@ function bookHtml(f) {
   const t = String(f.title || f.name).replace(/\s*\(#.*\)\s*$/, '');
   const [k, ...rest] = t.split(': ');
   const name = encodeURIComponent(f.name);
-  return `<article class="book" style="--c:${ch ? chColor(ch) : '#0f9f5a'}">
+  return `<article class="book" >
     <div class="cover">${ch ? ch : f.kind === 'xlsx' ? 'XLS' : 'PDF'}</div>
     <div><div class="k">${esc(ch ? k : f.kind.toUpperCase())}</div><h3>${esc(ch && rest.length ? rest.join(': ') : t)}</h3>
-      <div class="sub">${f.meta && f.meta.first ? `${pad(f.meta.first)}–${pad(f.meta.last)} · ` : ''}${f.meta && f.meta.pages ? `${f.meta.pages} pages · ` : ''}${mb(f.size)}</div>
+      <div class="sub">${f.meta && f.meta.first ? `Words ${f.meta.first}–${f.meta.last}, ` : ''}${f.meta && f.meta.pages ? `${f.meta.pages} pages, ` : ''}${mb(f.size)}</div>
       <div class="row">${f.mime === 'application/pdf' ? `<a class="btn small soft" href="/api/library/${name}?inline=1" target="_blank" rel="noopener">${icon('ext', 15)} Open</a>` : ''}
         <a class="btn small ${f.mime === 'application/pdf' ? 'ghost' : 'soft'}" href="/api/library/${name}" download aria-label="Download ${esc(f.name)}">${icon('download', 15)}${f.mime === 'application/pdf' ? '' : ' Download'}</a>
         ${ch ? `<a class="btn small ghost" href="#/learn?ch=${ch}">Study</a>` : ''}</div></div>
@@ -1204,9 +1138,9 @@ async function renderLibrary() {
   const other = files.filter((f) => f.mime !== 'application/pdf');
   const total = files.reduce((n, f) => n + f.size, 0);
   view.innerHTML = `
-    <div class="section-head" style="margin-top:0"><div><span class="eyebrow">Library</span><h1>Chapter PDFs</h1>
+    ${glossarTabs('pdf')}<div class="section-head" style="margin-top:0"><div><h1>Printable PDFs</h1>
       <p class="muted" style="margin:6px 0 0;max-width:640px">Printable A4 study cards for every entry: German with article and plural, pronunciation, Bengali and English meaning, usage note and example sentence.</p></div>
-      ${files.length ? `<button class="btn primary" id="dlall">${icon('download', 18)} Download all · ${files.length} files, ${mb(total)}</button>` : ''}</div>
+      ${files.length ? `<button class="btn primary" id="dlall">${icon('download', 18)} Download all (${files.length} files, ${mb(total)})</button>` : ''}</div>
     ${files.length ? '' : `<div class="card empty">${icon('library', 30)}<p>No files have been added yet.${app.user.admin ? ' Upload them below.' : ' Check back soon.'}</p></div>`}
     <div class="books stagger">${pdfs.map(bookHtml).join('')}</div>
     ${other.length ? `<div class="section-head"><h2>Workbook</h2></div><div class="books">${other.map(bookHtml).join('')}</div>` : ''}
@@ -1228,7 +1162,7 @@ async function renderLibrary() {
   if (app.user.admin) wireOwnerLibrary();
 }
 function ownerLibraryHtml(files) {
-  return `<div class="card" style="margin-top:32px"><span class="eyebrow">Owner</span><h3 style="margin:6px 0">Upload library files</h3>
+  return `<div class="card" style="margin-top:32px"><h3 style="margin:0 0 6px">Upload library files (owner)</h3>
     <p class="muted">Choose PDF or XLSX files (each under 3.3 MB). Include <code>meta.json</code> in the same selection to fill in chapter titles and page counts. A file with the same name is replaced.</p>
     <div class="row"><input type="file" id="lfiles" multiple accept=".pdf,.xlsx,.json,application/pdf"><button class="btn primary" id="lup">Upload</button></div>
     <div id="lmsg" class="note" style="margin-top:10px" hidden></div>
@@ -1283,31 +1217,66 @@ function wireOwnerLibrary() {
 }
 
 // ================================================================== owner, settings page, missing data
-function renderAdmin() {
+const NAMES = { kb: 'Kursbuch', ub: 'Übungsbuch' };
+async function renderAdmin() {
   if (!app.user.admin) { view.innerHTML = '<div class="note bad">Only the site owner can open this page.</div>'; return; }
-  const cover = app.vocab ? LANGS.map((l) => `<tr><td lang="${l.code}">${esc(l.native)}</td><td class="muted">${esc(l.name)}</td><td>${app.vocab.filter((e) => meaning(e, l.code) && langOf(e, l.code) === l.code).length.toLocaleString()} / ${app.vocab.length.toLocaleString()}</td></tr>`).join('') : '';
-  view.innerHTML = `<div class="section-head" style="margin-top:0"><div><span class="eyebrow">Owner</span><h1>Vocabulary dataset</h1></div><a class="btn soft" href="#/library">${icon('library', 17)} Library uploads</a></div>
-    <div class="card"><p>${app.vocab ? `Loaded: <b>${app.vocab.length.toLocaleString()}</b> entries.` : 'No vocabulary loaded yet.'} Upload <code>vocab.json</code> (entries with ids 1, 2, 3 … in order; optional meanings in <code>m.hi</code>, <code>m.ar</code> …) to store it in this site’s private database.</p>
-      <div class="row"><input type="file" id="vfile" accept=".json,application/json"><button class="btn primary" id="vup">Upload</button></div><div id="vmsg" style="margin-top:10px"></div></div>
-    ${cover ? `<div class="section-head"><h2>Meaning languages</h2></div><div class="card"><table class="list">${cover}</table></div>` : ''}`;
+  view.innerHTML = loading('Loading…');
+  const b = await api('GET', '/api/admin/books');
+  const cover = app.vocab ? LANGS.map((l) => `<tr><td lang="${l.code}">${esc(l.native)}</td><td class="muted">${esc(l.name)}</td><td>${app.vocab.filter((e) => meaning(e, l.code) && langOf(e, l.code) === l.code).length.toLocaleString()} of ${app.vocab.length.toLocaleString()}</td></tr>`).join('') : '';
+  view.innerHTML = `<div class="section-head" style="margin-top:0"><h1>Owner tools</h1><a class="btn soft" href="#/library">Printable PDFs</a></div>
+    <div class="card" id="obooks"><h2 class="h-sm">Kursbuch and Übungsbuch</h2>
+      <p class="muted">Attached books open by themselves for you and for the readers below. They are stored in this site’s private database, never in the public code.</p>
+      <table class="list">${Object.entries(b.books).map(([k, x]) => `<tr><td><b lang="de">${NAMES[k]}</b></td><td>${x.pages} of ${x.expected} pages</td><td class="muted">${mb(x.bytes)}</td><td style="text-align:right">${x.files ? `<button class="btn small danger" data-rmbook="${k}">Remove</button>` : ''}</td></tr>`).join('')}</table>
+      <p style="margin:16px 0 8px">Choose the project folder <code>data/books</code>. It holds one picture and one text file for every page. Pages that are already here are skipped, so you can stop and go on later.</p>
+      <div class="row"><label class="btn">Choose the folder<input type="file" id="bdir" webkitdirectory multiple class="sr"></label><span id="bmsg" role="status" class="muted"></span></div><div class="bar" id="bbar" style="margin-top:12px" hidden><i style="width:0"></i></div></div>
+    <form class="card" id="oread"><h2 class="h-sm">Readers</h2><p class="muted">Google addresses that may open the attached books, one per line. Everybody else can open their own PDF.</p>
+      <textarea id="rlist" rows="4" spellcheck="false" autocapitalize="off" aria-label="Reader addresses">${esc(b.readers.join('\n'))}</textarea>${b.fixed.length ? `<p class="small muted">Set on the server as well: ${b.fixed.map(esc).join(', ')}</p>` : ''}
+      <div class="row" style="margin-top:10px"><button class="btn">Save readers</button><span id="rmsg" role="status" class="muted"></span></div></form>
+    <div class="card"><h2 class="h-sm">Glossar data</h2><p class="muted">${app.vocab ? `${app.vocab.length.toLocaleString()} entries are loaded.` : 'No vocabulary loaded yet.'} Upload <code>data/vocab.json</code> to replace them. Learners keep their progress.</p>
+      <div class="row"><input type="file" id="vfile" accept=".json,application/json" aria-label="vocab.json"><button class="btn" id="vup">Upload</button></div><div id="vmsg" style="margin-top:10px"></div>
+      ${cover ? `<details class="custom"><summary>Meaning languages</summary><table class="list">${cover}</table></details>` : ''}</div>`;
+  $('#bdir').onchange = (ev) => uploadBooks([...ev.target.files], b.books);
+  $$('[data-rmbook]').forEach((x) => { x.onclick = async () => { const k = x.dataset.rmbook; if (!confirm(`Remove the attached ${NAMES[k]} from the site? Notes and answers of all learners stay. You can upload it again.`)) return; await api('DELETE', `/api/admin/books/${k}`); app.books = null; renderAdmin(); }; });
+  $('#oread').onsubmit = async (ev) => { ev.preventDefault(); const m = $('#rmsg'); try { const r = await api('PUT', '/api/admin/books/readers', { emails: $('#rlist').value.split(/[\s,;]+/).filter(Boolean) }); m.textContent = r.readers.length ? `Saved: ${r.readers.length} reader${r.readers.length === 1 ? '' : 's'}.` : 'Saved. Only you can open the books.'; } catch (e) { m.innerHTML = `<span style="color:var(--bad)">${esc(e.message)}</span>`; } };
   $('#vup').onclick = async () => {
     const f = $('#vfile').files[0];
     if (!f) { $('#vmsg').innerHTML = '<div class="note warn">Choose the vocab.json file first.</div>'; return; }
     $('#vup').disabled = true; $('#vmsg').innerHTML = loading('Uploading…');
     try {
-      const data = JSON.parse(await f.text());
-      const r = await api('POST', '/api/admin/vocab', data);
+      const data = JSON.parse(await f.text()), r = await api('POST', '/api/admin/vocab', data);
       setVocab(data);
-      $('#vmsg').innerHTML = `<div class="note good">Uploaded ${r.entries} entries. <a href="#/">Go home</a></div>`;
+      $('#vmsg').innerHTML = `<div class="note good">Uploaded ${r.entries.toLocaleString()} entries.</div>`;
       renderTop();
     } catch (e) { $('#vmsg').innerHTML = `<div class="note bad">${esc(e.message)}</div>`; }
     $('#vup').disabled = false;
   };
 }
+/** Sends the page files four at a time. Pictures that are already stored with the same size are skipped; the small text files are always renewed. */
+async function uploadBooks(files, have) {
+  const jobs = [], msg = (t) => { const m = $('#bmsg'); if (m) m.innerHTML = t; };
+  for (const f of files) {
+    const m = /(?:^|[\\/])(kb|ub)[\\/](\d{3}\.(?:webp|json))$/.exec(f.webkitRelativePath || f.name); if (!m) continue;
+    if (m[2].endsWith('.webp') && have[m[1]].names.includes(`${m[2]}:${f.size}`)) continue;
+    jobs.push({ f, url: `/api/admin/books/${m[1]}/${m[2]}` });
+  }
+  if (!jobs.length) { msg(files.length ? 'Nothing new was found. The folder must contain kb and ub with files such as 001.webp.' : ''); return; }
+  const bar = $('#bbar'); bar.hidden = false; $('#bdir').disabled = true;
+  let n = 0, bad = null; const queue = [...jobs];
+  const worker = async () => {
+    while (queue.length && !bad) {
+      const j = queue.shift();
+      for (let k = 0; ; k++) {
+        try { const r = await fetch(j.url, { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/octet-stream', 'X-Requested-With': 'fetch' }, body: j.f }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `the server answered ${r.status}`); break; } catch (e) { if (k >= 3) { bad = `${j.f.name}: ${e.message}`; return; } await new Promise((ok) => setTimeout(ok, 800 * (k + 1))); }
+      }
+      n++; msg(`${n} of ${jobs.length} files uploaded. Keep this page open.`); $('i', bar).style.width = `${(100 * n) / jobs.length}%`;
+    }
+  };
+  await Promise.all([1, 2, 3, 4].map(worker)); app.books = null;
+  if (bad) { msg(`<span style="color:var(--bad)">Stopped at ${esc(bad)}. Choose the folder again to go on.</span>`); $('#bdir').disabled = false; return; }
+  toast(`${icon('check', 16)} ${n} files uploaded. The books now open by themselves.`, 4500); if (location.hash.startsWith('#/admin')) renderAdmin();
+}
 function renderMe() {
-  view.innerHTML = `<div class="section-head" style="margin-top:0"><div><span class="eyebrow">More</span><h1>Everything else</h1></div></div>
-    <div class="areas-home">${[['uebungsbuch', 'pen', 'Übungsbuch', '#22b8cf', 'Workbook with checked answers'], ['test', 'test', 'Test', '#c8174f', 'Vocabulary tests'], ['mistakes', 'loop', 'Mistakes', '#e0a100', 'Your permanent log'], ['plan', 'calendar', 'Plan', '#27b88a', 'Daily tasks and calendar'], ['library', 'library', 'Library', '#f97316', 'Card PDFs to print']].map(([h, i, t, c, n]) => `<a class="ah" href="#/${h}" style="--a:${c}"><span class="ahi">${icon(i, 20)}</span><span><b>${t}</b><small>${n}</small></span></a>`).join('')}</div>
-    <div class="section-head"><h2>Settings</h2></div><div class="card" id="mecard"></div>`;
+  view.innerHTML = `<div class="section-head" style="margin-top:0"><h1>Settings</h1></div><div class="card" id="mecard" style="max-width:760px"></div>`;
   const draw = () => { $('#mecard').innerHTML = settingsHtml(); wireSettings($('#mecard'), draw); };
   draw();
 }
@@ -1326,14 +1295,13 @@ async function route(opts = {}) {
   stopSpeaking(); $('#dock')?.remove(); $('.we-pop')?.remove();
   import('./timer.js').then((m) => { if (app.user && !app.timerOn) { app.timerOn = true; m.initTimer(); } m.showTimer(!!app.user); }).catch(() => {});
   closeSheet();
-  stopDemo();
   renderTop();
   if (!app.user) { renderLanding(); if (!opts.keepScroll) window.scrollTo({ top: 0, behavior: 'instant' }); return; }
   document.body.classList.remove('landing');
   const [path, query] = (location.hash || '#/').slice(1).split('?');
   const params = new URLSearchParams(query || '');
   try {
-    if (path === '/admin') renderAdmin();
+    if (path === '/admin') await renderAdmin();
     else if (path === '/me') renderMe();
     else if (app.vocabMissing || !app.vocab) renderMissing();
     else if (path === '/' || path === '') await renderHome();
@@ -1344,6 +1312,7 @@ async function route(opts = {}) {
     else if (path === '/plan') await (await import('./plan.js')).renderPlan(params);
     else if (path === '/test') await renderSetup(params);
     else if (path === '/library') await renderLibrary();
+    else if (path === '/practice') await renderPractice();
     else if (path.startsWith('/attempt/')) await renderAttempt(path.split('/')[2]);
     else if (path.startsWith('/result/')) await renderResult(path.split('/')[2]);
     else view.innerHTML = `<div class="card empty"><h2>Page not found</h2><p><a href="#/">Go home</a></p></div>`;
@@ -1361,13 +1330,18 @@ document.addEventListener('keydown', (ev) => {
   if (app.keys) app.keys(ev);
 });
 
-export { $, $$, view, esc, icon, api, app, lang, langInfo, meaning, textIn, toast, xpPop, confetti, speak, stopSpeaking, listen, loading, local, calm, typing, fmtDate, dayKey, chColor, chapterOf, cardState, loadCards, route };
+export { $, $$, view, esc, icon, api, app, lang, langInfo, meaning, textIn, toast, xpPop, confetti, speak, stopSpeaking, listen, loading, local, calm, typing, fmtDate, dayKey, chapterOf, cardState, loadCards, loadBooks, practiceTabs, route };
 
 (async function init() {
   applyTheme();
-  try { app.config = await api('GET', '/api/config'); }
-  catch { view.innerHTML = '<div class="note bad" style="margin:40px auto;max-width:560px">The server could not be reached. Please reload in a moment.</div>'; return; }
+  const me = api('GET', '/api/me').then((r) => r.user, () => null);
+  try { app.config = await api('GET', '/api/config'); } catch {
+    document.documentElement.classList.remove('was-in');
+    if (!$('[data-landing]')) view.innerHTML = LANDING;
+    $$('.gsi-msg').forEach((m) => { m.textContent = 'The server could not be reached. Please reload in a moment.'; });
+    return;
+  }
   if (Array.isArray(app.config.langs) && app.config.langs.length) app.langCodes = app.config.langs;
-  try { const r = await api('GET', '/api/me'); await afterSignIn(r.user); }
-  catch { route(); }
+  const user = await me;
+  if (user) await afterSignIn(user); else { try { localStorage.removeItem('nw.in'); } catch { /* private mode */ } route(); }
 })();

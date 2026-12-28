@@ -1,5 +1,5 @@
 // Daily plan, progress across all areas, and the study calendar.
-import { app, $, $$, esc, icon, api, toast, view, loading, dayKey, chColor } from './app.js';
+import { app, $, $$, esc, icon, api, toast, view, loading, dayKey } from './app.js';
 import { units, schedule, AREAS, addDays, weekday, diffDays } from './plan-engine.js';
 
 const DAYN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -34,11 +34,11 @@ export async function tickRevision() {
   await setTask(t.id, { status: 'done' }); toast(`${icon('check', 15)} Revision counted in your plan.`);
 }
 
-const badge = (a) => `<span class="abadge" style="--a:${AREAS[a].color}">${icon(AREAS[a].icon, 13)} ${AREAS[a].name}</span>`;
+const badge = (a) => `<span class="abadge s-${AREAS[a].cls}">${AREAS[a].name}</span>`;
 function taskHtml(u) {
   const done = u.status === 'done';
-  return `<div class="task ${done ? 'is-done' : ''}" data-id="${esc(u.id)}" style="--a:${AREAS[u.area].color}"><button class="tk" data-do="toggle" role="checkbox" aria-checked="${done}" aria-label="${done ? 'Mark as not done' : 'Mark as done'}: ${esc(u.title)}">${done ? icon('check', 15) : ''}</button>
-    <div class="grow"><a class="tt" href="${u.href || '#/plan'}">${esc(u.title)}</a><div class="small muted">${badge(u.area)} ${u.chapter ? `Kap. ${u.chapter} · ` : ''}${u.minutes} min${u.part > 0 && !done ? ` · ${Math.round(u.part * 100)}% done` : ''}${u.overdue ? ' · <b class="late">moved here, was due earlier</b>' : ''}${u.pinned ? ' · you moved this' : ''}</div></div>
+  return `<div class="task ${done ? 'is-done' : ''}" data-id="${esc(u.id)}"><button class="tk" data-do="toggle" role="checkbox" aria-checked="${done}" aria-label="${done ? 'Mark as not done' : 'Mark as done'}: ${esc(u.title)}">${done ? icon('check', 15) : ''}</button>
+    <div class="grow"><a class="tt" href="${u.href || '#/plan'}">${esc(u.title)}</a><div class="small muted">${badge(u.area)} ${[u.chapter ? `Kapitel ${u.chapter}` : '', `${u.minutes} min`, u.part > 0 && !done ? `${Math.round(u.part * 100)}% done` : '', u.overdue ? '<b class="late">moved here, was due earlier</b>' : '', u.pinned ? 'you moved this' : ''].filter(Boolean).join(', ')}</div></div>
     ${done ? '' : `<button class="ib" data-do="focus" title="Start the focus timer for this" aria-label="Start the focus timer for ${esc(u.title)}">${icon('timer', 16)}</button><button class="ib" data-do="edit" aria-label="Edit ${esc(u.title)}">${icon('settings', 15)}</button>`}</div>`;
 }
 export function wireTasks(root, after) {
@@ -56,10 +56,12 @@ export function wireTasks(root, after) {
 }
 /** Compact card for the home page. */
 export async function planCard() {
-  const p = await loadPlan(true);
-  if (!p.settings) return { html: `<div class="card plan-home"><div class="grow"><span class="eyebrow">Daily plan</span><h3>Finish A1 on a date you choose</h3><p class="muted small">Pick a target date and minutes per day. You get small tasks from the Kursbuch, Übungsbuch, listening, vocabulary and your mistakes, side by side.</p></div><a class="btn primary" href="#/plan">Make my plan</a></div>`, wire: () => {} };
+  const p = await loadPlan(true), pages = p.raw.pages;
+  if (!p.settings) return { empty: true, pages, next: null, wire: () => {}, html: `<div class="card plan-home"><h2>Your daily plan</h2><p class="muted">Choose when you want to finish A1 and how many minutes you have. Each day mixes the three books with listening and your own mistakes.</p>
+    <div class="daybar big" aria-hidden="true"><i class="s-kb" style="--m:15"><b>15</b> Kursbuch</i><i class="s-ub" style="--m:12"><b>10</b> Übungsbuch</i><i class="s-gl" style="--m:10"><b>10</b> Glossar</i><i class="s-pr" style="--m:7"><b>5</b> Hören</i></div>
+    <div class="row" style="margin-top:18px"><a class="btn" href="#/plan">Make my plan</a></div></div>` };
   const t = p.s.today, d = t.filter((u) => u.status === 'done').length;
-  return { html: `<div class="card plan-home col"><div class="row"><div class="grow"><span class="eyebrow">Today</span><h3>${t.length ? (d === t.length ? 'Everything done for today' : `${d} of ${t.length} tasks done`) : 'No tasks today'}</h3></div><a class="btn small soft" href="#/plan">Plan and calendar</a></div><div class="tasks">${t.slice(0, 6).map(taskHtml).join('')}</div></div>`, wire: (after) => wireTasks($('.plan-home'), after) };
+  return { pages, next: t.find((u) => u.status === 'todo') || null, html: `<div class="card plan-home"><div class="section-head" style="margin:0 0 12px"><h2>${t.length ? (d === t.length ? 'Done for today' : 'Today’s plan') : 'Nothing planned today'}</h2><a href="#/plan">${t.length ? `${d} of ${t.length} done` : 'Plan and calendar'}</a></div><div class="tasks">${t.slice(0, 7).map(taskHtml).join('')}</div></div>`, wire: (after) => wireTasks($('.plan-home'), after) };
 }
 
 export async function renderPlan(params) {
@@ -68,18 +70,18 @@ export async function renderPlan(params) {
   const again = () => renderPlan(params);
   if (!p.settings) { setup(null, again); return; }
   const s = p.s, st = p.settings, t = today(), pc = Math.round((100 * s.done) / Math.max(1, s.total)), todo = s.today.filter((u) => u.status === 'todo'), left = diffDays(t, st.target);
-  view.innerHTML = `<div class="section-head" style="margin-top:0"><div><span class="eyebrow">Plan</span><h1>${todo.length ? 'Today’s tasks' : 'Today is done'}</h1><p class="muted" style="margin:6px 0 0">Goal: ${nice(st.target, { day: 'numeric', month: 'long', year: 'numeric' })}${left >= 0 ? ` (${left} days)` : ' (date has passed)'} · ${st.minutes} min on ${st.days.map((d) => DAYN[d]).join(', ')}</p></div><button class="btn soft" id="cfg">${icon('settings', 16)} Change plan</button></div>
+  view.innerHTML = `<div class="section-head" style="margin-top:0"><div><h1>${todo.length ? 'Today’s tasks' : 'Today is done'}</h1><p class="muted" style="margin:6px 0 0">A1 finished by ${nice(st.target, { day: 'numeric', month: 'long', year: 'numeric' })}${left >= 0 ? ` (${left} days)` : ' (date has passed)'}, with ${st.minutes} minutes on ${st.days.map((d) => DAYN[d]).join(', ')}.</p></div><div class="row"><button class="btn" id="ft">${icon('timer', 17)} Focus timer</button><button class="btn soft" id="cfg">Change plan</button></div></div>
     ${s.open && !s.fits ? `<div class="note warn"><b>${left < 0 ? 'The finish date has passed.' : 'The date is too tight.'}</b> ${hm(s.openMinutes)} of work are left. With ${st.minutes} minutes a day you finish around <b>${nice(s.finish, { day: 'numeric', month: 'long', year: 'numeric' })}</b>. ${Number.isFinite(s.need) ? `To keep your date you need about <b>${s.need} minutes</b> on each study day, or more study days.` : 'Choose a new date.'}</div>` : ''}
     ${s.fits && s.behind > st.minutes ? `<div class="note small">You are about ${hm(s.behind)} behind a steady pace. The missed work is already spread over the coming days, so just do today’s tasks.</div>` : ''}
     <div class="plan-grid"><div class="card"><div class="tasks">${s.today.length ? s.today.map(taskHtml).join('') : `<p class="muted">${st.days.includes(weekday(t)) ? 'Nothing planned today.' : 'Today is one of your free days.'}</p>`}</div>
         ${!todo.length && s.next.length ? `<p class="small muted" style="margin:14px 0 6px">Want to do more? Next up:</p><div class="tasks">${s.next.map(taskHtml).join('')}</div>` : ''}
         <form class="row own" id="own"><input type="text" class="grow" maxlength="120" placeholder="Add your own task" aria-label="Own task"><input type="number" min="5" max="240" step="5" value="15" aria-label="Minutes"><button class="btn small soft">${icon('plus', 14)} Add</button></form></div>
-      <div class="card"><div class="row"><div class="ring grad-ring" style="--p:${pc}"><div><b>${pc}%</b><small>of A1</small></div></div><div class="grow"><b>${s.done} of ${s.total} tasks</b><div class="small muted">${hm(s.openMinutes)} left · about ${s.pace} min a day</div></div></div>
-        <div class="areas">${Object.entries(s.byArea).map(([a, x]) => `<div><div class="row small"><span>${badge(a)}</span><span class="grow"></span><span class="muted">${x.done}/${x.total}</span></div><div class="bar"><i style="width:${(100 * x.done) / x.total}%;background:${AREAS[a].color}"></i></div></div>`).join('')}</div></div></div>
+      <div class="card"><div class="row"><div class="ring" style="--p:${pc}"><div><b>${pc}%</b><small>of A1</small></div></div><div class="grow"><b>${s.done} of ${s.total} tasks</b><div class="small muted">${hm(s.openMinutes)} left, about ${s.pace} min a day</div></div></div>
+        <div class="areas">${Object.entries(s.byArea).map(([a, x]) => `<div><div class="row small"><span>${badge(a)}</span><span class="grow"></span><span class="muted">${x.done}/${x.total}</span></div><div class="bar b-${AREAS[a].cls}"><i style="width:${(100 * x.done) / x.total}%"></i></div></div>`).join('')}</div></div></div>
     <div class="section-head"><div><h2>Calendar</h2><p class="muted" style="margin:4px 0 0">Only real work counts: finished tasks and pages, answers given and focus time.</p></div><div class="row"><button class="ib" id="mp" aria-label="Previous month">${icon('left', 18)}</button><b id="mn"></b><button class="ib" id="mx" aria-label="Next month">${icon('right', 18)}</button></div></div>
     <div class="cal-wrap"><div class="card cal" id="cal"></div><div class="card" id="cday"></div></div>`;
   wireTasks(view, again);
-  $('#cfg').onclick = () => setup(st, again);
+  $('#cfg').onclick = () => setup(st, again); $('#ft').onclick = async () => (await import('./timer.js')).openTimer();
   $('#own').onsubmit = async (ev) => { ev.preventDefault(); const [a, b] = $$('input', ev.target); if (!a.value.trim()) return; await api('PUT', `/api/plan/tasks/own:${Date.now()}`, { status: 'todo', title: a.value.trim(), minutes: Number(b.value) || 15, area: 'own', day: t }); app.plan = null; again(); };
   month ||= t.slice(0, 7); picked ||= t; const cd = () => calendar(p, cal.days, again);
   $('#mp').onclick = () => { month = addDays(`${month}-01`, -1).slice(0, 7); cd(); }; $('#mx').onclick = () => { month = addDays(`${month}-28`, 5).slice(0, 7); cd(); }; cd();
@@ -96,10 +98,10 @@ function calendar(p, days, again) {
 }
 function setup(st, again) {
   const t = today(), d = { start: t, target: addDays(t, 120), minutes: 60, days: [1, 2, 3, 4, 5, 6], from: 1, areas: ['kb', 'ub', 'hoeren', 'vocab', 'fehler'], ...(st || {}) };
-  view.innerHTML = `<div class="section-head" style="margin-top:0"><div><span class="eyebrow">Plan</span><h1>${st ? 'Change your plan' : 'Make your plan'}</h1><p class="muted" style="margin:6px 0 0">${st ? 'Finished work stays finished. The rest is spread again.' : 'Small daily tasks, all areas side by side, chapter by chapter.'}</p></div></div>
+  view.innerHTML = `<div class="section-head" style="margin-top:0"><div><h1>${st ? 'Change your plan' : 'Make your plan'}</h1><p class="muted" style="margin:6px 0 0">${st ? 'Finished work stays finished. The rest is spread again.' : 'Small daily tasks from all three books, chapter by chapter.'}</p></div>${st ? '' : `<button class="btn soft" id="ft">${icon('timer', 17)} Focus timer</button>`}</div>
     <form class="card pform" id="pf"><label>Finish by<input type="date" name="target" value="${d.target}" min="${addDays(t, 1)}" required></label><label>Minutes per study day<input type="number" name="minutes" min="10" max="600" step="5" value="${d.minutes}" required></label><label>Start with<select name="from">${app.chapters.map((c) => `<option value="${c.chapter}" ${c.chapter === d.from ? 'selected' : ''}>Kapitel ${c.chapter}: ${esc(c.title)}</option>`).join('')}</select></label>
       <fieldset><legend>Study days</legend><div class="row">${[1, 2, 3, 4, 5, 6, 0].map((x) => `<label class="dayb"><input type="checkbox" name="day" value="${x}" ${d.days.includes(x) ? 'checked' : ''}><span>${DAYN[x]}</span></label>`).join('')}</div></fieldset>
-      <fieldset><legend>What to include</legend><div class="row">${['kb', 'ub', 'hoeren', 'vocab', 'fehler'].map((a) => `<label class="dayb"><input type="checkbox" name="area" value="${a}" ${d.areas.includes(a) ? 'checked' : ''}><span>${icon(AREAS[a].icon, 14)} ${AREAS[a].name}</span></label>`).join('')}</div><p class="small muted">No books? Leave out Kursbuch and Übungsbuch; the rest works without them.</p></fieldset>
+      <fieldset><legend>What to include</legend><div class="row">${['kb', 'ub', 'vocab', 'hoeren', 'fehler'].map((a) => `<label class="dayb"><input type="checkbox" name="area" value="${a}" ${d.areas.includes(a) ? 'checked' : ''}><span>${icon(AREAS[a].icon, 14)} ${AREAS[a].name}</span></label>`).join('')}</div><p class="small muted">No books? Leave out Kursbuch and Übungsbuch; the rest works without them.</p></fieldset>
       <div id="fit" role="status"></div><div class="row"><button class="btn primary">${st ? 'Save' : 'Start this plan'}</button>${st ? '<button type="button" class="btn ghost" id="cx">Cancel</button>' : ''}</div></form>`;
   const f = $('#pf'), val = () => { const x = new FormData(f); return { start: d.start, target: x.get('target'), minutes: Number(x.get('minutes')), from: Number(x.get('from')), days: x.getAll('day').map(Number), areas: x.getAll('area') }; };
   const fit = () => {
@@ -107,7 +109,6 @@ function setup(st, again) {
     const all = units({ chapters: app.chapters, areas: v.areas, from: v.from }), s = schedule({ settings: v, all, state: app.plan?.state || new Map(), today: t });
     out.innerHTML = s.fits ? `<div class="note good small">${icon('check', 14)} That works: about <b>${s.pace} minutes</b> on ${s.studyDaysLeft} study days (${hm(s.openMinutes)} in total).</div>` : `<div class="note warn small"><b>This does not fit.</b> ${hm(s.openMinutes)} of work into ${s.studyDaysLeft} study days needs about <b>${Number.isFinite(s.need) ? s.need : '–'} minutes a day</b>. With ${v.minutes} minutes you would finish around <b>${nice(s.finish, { day: 'numeric', month: 'long', year: 'numeric' })}</b>. You can still start; the plan then simply runs until then.</div>`;
   };
-  f.oninput = fit; fit(); const cx = $('#cx'); if (cx) cx.onclick = again;
+  f.oninput = fit; fit(); const cx = $('#cx'), ft = $('#ft'); if (cx) cx.onclick = again; if (ft) ft.onclick = async () => (await import('./timer.js')).openTimer();
   f.onsubmit = async (ev) => { ev.preventDefault(); try { await api('PUT', '/api/plan', val()); app.plan = null; again(); } catch (e) { toast(esc(e.message)); } };
 }
-void chColor;

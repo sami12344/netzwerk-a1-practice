@@ -57,6 +57,9 @@ const STUDY_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS listening (${USER}, id TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, id))`,
 ];
 
+// Attached books: page pictures and their checked words. The binary type is the only difference between the back ends.
+const bookSchema = (bin) => `CREATE TABLE IF NOT EXISTS book_files (book TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, data ${bin} NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (book, name))`;
+
 const ATTEMPT_COLS = 'id, user_id, range_from, range_to, mode, questions, state, status, result, retry_of, created_at, updated_at, finished_at';
 
 // ------------------------------------------------------------------ SQLite
@@ -66,7 +69,7 @@ export async function openSqliteStore(file) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(SQLITE_SCHEMA);
-  for (const sql of STUDY_SCHEMA) db.exec(sql);
+  for (const sql of [...STUDY_SCHEMA, bookSchema('BLOB')]) db.exec(sql);
   const one = (sql, ...a) => db.prepare(sql).get(...a) || null;
   const all = (sql, ...a) => db.prepare(sql).all(...a);
   const run = (sql, ...a) => db.prepare(sql).run(...a);
@@ -112,6 +115,10 @@ export async function openSqliteStore(file) {
            meta = excluded.meta, data = excluded.data, uploaded_at = excluded.uploaded_at`, f.name, f.title, f.kind, f.mime, f.size, f.meta, f.data, f.uploaded_at);
     },
     async deleteFile(name) { return Number(run('DELETE FROM files WHERE name = ?', name).changes); },
+    async listBookFiles(book) { return all('SELECT name, size, updated_at FROM book_files WHERE book = ? ORDER BY name', book); },
+    async getBookFile(book, name) { return one('SELECT data FROM book_files WHERE book = ? AND name = ?', book, name); },
+    async putBookFile(f) { run('INSERT INTO book_files (book, name, size, data, updated_at) VALUES (?,?,?,?,?) ON CONFLICT(book, name) DO UPDATE SET size = excluded.size, data = excluded.data, updated_at = excluded.updated_at', f.book, f.name, f.size, f.data, f.updated_at); },
+    async deleteBook(book) { return Number(run('DELETE FROM book_files WHERE book = ?', book).changes); },
     async deleteDraft(id, userId) { return Number(run("DELETE FROM attempts WHERE id = ? AND user_id = ? AND status = 'in_progress'", String(id), userId).changes); },
   };
 }
@@ -124,7 +131,7 @@ export async function openPgStore(poolOrUrl) {
     const local = /localhost|127\.0\.0\.1/.test(poolOrUrl);
     pool = new pg.Pool({ connectionString: poolOrUrl, max: 3, idleTimeoutMillis: 10000, ssl: local ? false : { rejectUnauthorized: false } });
   }
-  for (const sql of [...PG_SCHEMA, ...STUDY_SCHEMA]) await pool.query(sql);
+  for (const sql of [...PG_SCHEMA, ...STUDY_SCHEMA, bookSchema('BYTEA')]) await pool.query(sql);
   const one = async (sql, a = []) => (await pool.query(sql, a)).rows[0] || null;
   const all = async (sql, a = []) => (await pool.query(sql, a)).rows;
   const run = async (sql, a = []) => (await pool.query(sql, a)).rowCount;
@@ -169,6 +176,10 @@ export async function openPgStore(poolOrUrl) {
            meta = EXCLUDED.meta, data = EXCLUDED.data, uploaded_at = EXCLUDED.uploaded_at`, [f.name, f.title, f.kind, f.mime, f.size, f.meta, f.data, f.uploaded_at]);
     },
     async deleteFile(name) { return run('DELETE FROM files WHERE name = $1', [name]); },
+    async listBookFiles(book) { return all('SELECT name, size, updated_at FROM book_files WHERE book = $1 ORDER BY name', [book]); },
+    async getBookFile(book, name) { return one('SELECT data FROM book_files WHERE book = $1 AND name = $2', [book, name]); },
+    async putBookFile(f) { await run('INSERT INTO book_files (book, name, size, data, updated_at) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (book, name) DO UPDATE SET size = EXCLUDED.size, data = EXCLUDED.data, updated_at = EXCLUDED.updated_at', [f.book, f.name, f.size, f.data, f.updated_at]); },
+    async deleteBook(book) { return run('DELETE FROM book_files WHERE book = $1', [book]); },
     async deleteDraft(id, userId) { return run("DELETE FROM attempts WHERE id = $1 AND user_id = $2 AND status = 'in_progress'", [String(id), userId]); },
   };
 }

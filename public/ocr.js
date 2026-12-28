@@ -3,8 +3,10 @@
 import { idb } from './db.js';
 import { redMargin, readMargin, findFields } from './pagescan.js';
 
-const OCR_VERSION = 6, OCR_WIDTH = 1800;
-let pdfjs = null, worker = null;
+const OCR_VERSION = 7, OCR_WIDTH = 1800;
+/** Strong computers read a page in two passes at the same time; others one after the other. */
+const TWO = (navigator.hardwareConcurrency || 2) >= 6 && (navigator.deviceMemory || 4) >= 4;
+let pdfjs = null; const workers = [];
 async function lib() {
   if (!pdfjs) { pdfjs = await import('/vendor/pdf/pdf.min.mjs'); pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdf/pdf.worker.min.mjs'; }
   return pdfjs;
@@ -25,13 +27,13 @@ export async function renderPage(pdf, n, width, canvas = document.createElement(
   page.cleanup();
   return canvas;
 }
-async function reader() {
-  worker ||= (async () => {
+async function reader(k = 0) {
+  workers[k] ||= (async () => {
     const { createWorker, OEM } = (await import('/vendor/ocr/tesseract.esm.min.js')).default;
     const base = `${location.origin}/vendor/ocr`; // full addresses: the OCR worker does not accept relative ones
     return createWorker('deu', OEM.LSTM_ONLY, { workerPath: `${base}/worker.min.js`, corePath: `${base}/core`, langPath: `${base}/lang`, workerBlobURL: false, gzip: false }); // the file is stored without its .gz name; the engine detects the compression itself
-  })().catch((e) => { worker = null; throw e; });
-  return worker;
+  })().catch((e) => { workers[k] = null; throw e; });
+  return workers[k];
 }
 const flat = (blocks) => { const out = []; let line = 0; for (const b of blocks || []) for (const p of b.paragraphs) for (const l of p.lines) { line++; l.words.forEach((w, i) => out.push({ text: w.text, confidence: w.confidence, bbox: w.bbox, line, first: i === 0 })); } return out; };
 
@@ -82,15 +84,20 @@ async function scan(pdf, n) {
     const r = await w.recognize(c, {}, { blocks: true, text: false });
     ({ marks, tracks } = readMargin(flat(r.data.blocks).map((x) => ({ text: x.text, confidence: x.confidence, box: m.toPage(x.bbox) }))));
   }
-  let raw = await textLayer(pdf, n).catch(() => []), source = 'text';
+  let raw = await textLayer(pdf, n).catch(() => []), extra = [], source = 'text';
   if (raw.length < 15) {
     source = 'ocr';
-    await w.setParameters({ tessedit_pageseg_mode: '3', tessedit_char_whitelist: '' });
-    const r = await w.recognize(canvas, {}, { blocks: true, text: false });
-    raw = flat(r.data.blocks).map((x) => ({ text: x.text, conf: x.confidence, line: x.line, first: x.first, box: { x: x.bbox.x0 / W, y: x.bbox.y0 / H, w: (x.bbox.x1 - x.bbox.x0) / W, h: (x.bbox.y1 - x.bbox.y0) / H } }));
+    const pass = async (wk, mode, pic) => { await wk.setParameters({ tessedit_pageseg_mode: mode, tessedit_char_whitelist: '' }); const r = await wk.recognize(pic, {}, { blocks: true, text: false }); return flat(r.data.blocks).map((x) => ({ text: x.text, conf: x.confidence, line: x.line, first: x.first, box: { x: x.bbox.x0 / W, y: x.bbox.y0 / H, w: (x.bbox.x1 - x.bbox.x0) / W, h: (x.bbox.y1 - x.bbox.y0) / H } })); };
+    // second pass: single words anywhere on a high-contrast copy, which finds labels inside pictures and coloured boxes
+    const strong = document.createElement('canvas'); strong.width = W; strong.height = H;
+    for (let i = 0, d = img.data; i < d.length; i += 4) { const v = Math.min(d[i], d[i + 1], d[i + 2]); d[i] = d[i + 1] = d[i + 2] = v < 90 ? 0 : v > 222 ? 255 : ((v - 90) * 255) / 132; }
+    strong.getContext('2d').putImageData(img, 0, 0);
+    if (TWO) [raw, extra] = await Promise.all([pass(w, '3', canvas), reader(1).then((x) => pass(x, '11', strong)).catch(() => [])]);
+    else { raw = await pass(w, '3', canvas); extra = await pass(w, '11', strong).catch(() => []); }
+    strong.width = strong.height = 0;
   }
   canvas.width = canvas.height = 0;
-  return { v: OCR_VERSION, raw, marks, tracks, fields, aspect: W / H, source };
+  return { v: OCR_VERSION, raw, extra, marks, tracks, fields, aspect: W / H, source };
 }
 /** Plain text of a PDF such as the official solutions (needs a text layer). */
 export async function pdfText(blob, onPage) {

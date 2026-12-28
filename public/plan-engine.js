@@ -3,8 +3,8 @@
 import { BOOKS } from './layout.js';
 
 export const AREAS = {
-  kb: { name: 'Kursbuch', icon: 'book', color: '#8b7cf6' }, ub: { name: 'Übungsbuch', icon: 'pen', color: '#22b8cf' }, hoeren: { name: 'Hören', icon: 'ear', color: '#ff7a6b' },
-  vocab: { name: 'Vocabulary', icon: 'learn', color: '#27b88a' }, fehler: { name: 'Mistakes', icon: 'loop', color: '#e0a100' }, own: { name: 'Own task', icon: 'check', color: '#7b8794' },
+  kb: { name: 'Kursbuch', icon: 'book', cls: 'kb' }, ub: { name: 'Übungsbuch', icon: 'pen', cls: 'ub' }, vocab: { name: 'Glossar', icon: 'learn', cls: 'gl' },
+  hoeren: { name: 'Hören', icon: 'ear', cls: 'pr' }, fehler: { name: 'Mistakes', icon: 'loop', cls: 'pr' }, own: { name: 'Own task', icon: 'check', cls: 'pr' },
 };
 export const VOCAB_BLOCK = 15, LISTEN_SETS = 3;
 export const addDays = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };

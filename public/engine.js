@@ -319,6 +319,29 @@ export function buildTest(vocab, from, to, mode, seed, lang = 'bn') {
   });
 }
 
+// ---------------------------------------------------------------- the reason behind a wrong choice
+const GENDER = { der: ['masculine', 'পুংলিঙ্গ'], die: ['feminine', 'স্ত্রীলিঙ্গ'], das: ['neuter', 'ক্লীবলিঙ্গ'] };
+/** End like another noun without being made from it. */
+const NO_COMPOUND = new Set(['Beispiel', 'Programm', 'Kontrolle', 'Radiosendung', 'Mitglied']);
+const ENDINGS = { die: /(ung|heit|keit|schaft|tion|sion|tät)$/, das: /(chen|lein|ment|um)$/ };
+/** Why a chosen option was wrong: the rule behind an article, or what the chosen word really means. Returns {en, bn}, or null when there is nothing better to say than the answer. */
+export function whyWrong(e, given, vocab, kind) {
+  const g = String(given || '').trim(); if (!e || !g) return null;
+  if (kind === 'article' && e.kind === 'noun' && GENDER[e.article]) {
+    const [en, bn] = GENDER[e.article], end = (ENDINGS[e.article]?.exec(e.noun) || [])[1], low = e.noun.toLowerCase();
+    const last = /[\s-]/.test(e.noun) || NO_COMPOUND.has(e.noun) ? null : vocab.filter((x) => x.kind === 'noun' && x.noun && x.article === e.article && x.noun.length >= 3 && e.noun.length - x.noun.length >= 3 && low.endsWith(x.noun.toLowerCase())).sort((x, y) => y.noun.length - x.noun.length)[0];
+    if (last) return { en: `The last part of a long noun decides: ${e.article} ${last.noun}, so ${e.article} ${e.noun}.`, bn: `বড় শব্দের শেষ অংশ article ঠিক করে: ${e.article} ${last.noun}, তাই ${e.article} ${e.noun}।` };
+    if (end) return { en: `Nouns ending in -${end} are ${e.article === 'das' && !/chen|lein/.test(end) ? 'usually' : 'nearly always'} ${e.article}: ${e.article} ${e.noun}.`, bn: `-${end} দিয়ে শেষ হওয়া শব্দে ${e.article === 'das' && !/chen|lein/.test(end) ? 'সাধারণত' : 'প্রায় সবসময়'} ${e.article} বসে: ${e.article} ${e.noun}।` };
+    return { en: `${e.noun} is ${en}, so it takes ${e.article}. Learn the two together: ${e.article} ${e.noun}.`, bn: `${e.noun} ${bn}, তাই ${e.article}। শব্দ আর article একসাথে শিখুন: ${e.article} ${e.noun}।` };
+  }
+  const de = vocab.find((x) => x.id !== e.id && headword(x) === g);
+  if (de && de.en.toLowerCase() === g.toLowerCase()) return null; // Thailand is Thailand
+  if (de) return { en: `“${g}” means “${de.en}”.`, bn: `“${g}” মানে “${meaning(de, 'bn')}”।` };
+  const other = vocab.find((x) => x.id !== e.id && (x.en === g || x.bn === g || Object.values(x.m || {}).includes(g)));
+  if (other) return { en: `“${g}” is the meaning of “${headword(other)}”.`, bn: `“${g}” হলো “${headword(other)}” শব্দের অর্থ।` };
+  return null;
+}
+
 // ---------------------------------------------------------------- answer checking for a question
 export function evaluate(q, entry, value) {
   if (q.format === 'mc') {

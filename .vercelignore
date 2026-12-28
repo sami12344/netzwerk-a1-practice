@@ -5,3 +5,5 @@ test/
 scripts/build-dataset/
 docs/
 .env
+
+data/books
