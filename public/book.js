@@ -1,7 +1,7 @@
 // Kursbuch and Übungsbuch: the learner's own PDF next to an explanation of every word, with typing, drawing and checked exercises.
 import { app, $, $$, esc, icon, api, toast, view, calm, xpPop, loading, typing, local, fmtDate, loadBooks } from './app.js';
 import { idb, fingerprint } from './db.js';
-import { openPdf, renderPage, readPage, cancelBackground, pdfText } from './ocr.js';
+import { openPdf, renderPage, readPage, cancelBackground, pdfText, whichBook, forgetPages } from './ocr.js';
 import { buildPage, mergePasses, BOOKS, chapterOfPage, partOfPage, partLabel } from './layout.js';
 import { lexicon, entryHtml, tipHtml, mergeAI, saveWord, tone, meant } from './explain.js';
 import { compareAnswer, parseKey } from './grade.js';
@@ -43,50 +43,103 @@ export async function renderBook(bookId, params) {
   let rec = null;
   if (pack()) { R.file = { name: B().full, offset: B().offset, version: have[bookId].version }; R.pdf = { numPages: have[bookId].pages }; } else {
     try { rec = await idb.get('books', bookId); } catch { /* private window */ }
+    if (!rec && R.pdf?.getPage) rec = R.file; // this browser could not save it: go on with the PDF that is open
     if (!rec) { intro(); return; }
+    if (params.get('change')) { intro('', rec); return; }
   }
   if (rec) try {
     if (!R.pdf || !R.pdf.getPage || R.file?.fp !== rec.fp) { R.pdf = null; R.file = rec; R.pdf = await openPdf(rec.blob); }
     R.file = rec;
-  } catch (e) { intro(`The saved PDF could not be opened (${esc(e.message)}). Please choose it again.`); return; }
+  } catch (e) { intro(`The saved PDF could not be opened (${esc(e.message)}). Please choose it again.`, rec); return; }
+  const last = R.pdf.numPages - (R.file.offset ?? B().offset);
+  if (last < 1) { intro(`This PDF has only ${R.pdf.numPages} page${R.pdf.numPages === 1 ? '' : 's'}, so it cannot be your ${B().name}.`, rec); return; }
   api('GET', '/api/ai').then((s) => { R.status = s; if (R.page) { drawPanel(); } }).catch(() => {});
   R.done = new Set((await api('GET', `/api/books/${bookId}`).catch(() => ({ pages: [] }))).pages.filter((p) => p.doneAt).map((p) => p.page));
   const want = Number(params.get('p')) || local.get(`nw.page.${bookId}`, 0) || B().first;
   shell();
-  await show(Math.min(Math.max(want, 1), R.pdf.numPages), params.get('w') ? Number(params.get('w')) : null, params.get('ex'));
+  await show(Math.min(Math.max(want, 1), last), params.get('w') ? Number(params.get('w')) : null, params.get('ex'));
 }
 export function leaveBook() { V.stop(); document.body.classList.remove('reading'); if (R.dirty) save(); clearTimeout(R.saveT); hideTip(); cancelBackground(); R.page = 0; app.bookKeys = null; }
 
-function intro(error = '') {
+/** Choosing a PDF, for the first time or (old) instead of the one in use. The old one stays until the learner has seen the new pages and said yes. */
+function intro(error = '', old = null) {
   const o = BOOKS[R.book === 'kb' ? 'ub' : 'kb'];
   document.body.classList.remove('reading');
-  view.innerHTML = `<div class="section-head" style="margin-top:0"><div><h1>Open your ${B().name}</h1>
-      <p class="muted" style="max-width:640px;margin:8px 0 0">Choose the PDF of your <i>${B().full}</i> once. You then see the real pages, and every word gets its meaning, article, plural and sound beside it.</p></div>
-      <a class="btn ghost" href="#/${route(o.id)}">${o.name}</a></div>
-    ${error ? `<div class="note bad" style="margin-bottom:12px">${error}</div>` : ''}
-    <label class="drop card" id="drop">${icon('library', 34)}<b>Choose the PDF or drop it here</b><span class="muted small">Scanned or searchable, any size</span><input type="file" id="pdf" accept="application/pdf,.pdf"></label>
-    <div class="three">
-      <div class="card"><b>It stays on this device</b><p class="muted small">The PDF is not uploaded. On another device, open it there once too. Your answers, drawings and progress sync with your account.</p></div>
-      <div class="card"><b>Skip this step</b><p class="muted small">The site owner can attach both books to an account. If you know them, ask them to add your Google address, and the books open here by themselves.</p></div>
-      <div class="card"><b>No book yet?</b><p class="muted small">The <a href="#/learn">1,976 cards</a>, <a href="#/test">tests</a>, <a href="#/hoeren">listening practice</a> and your <a href="#/plan">plan</a> all work without it.</p></div>
-    </div>`;
+  const card = (t, p) => `<div class="card"><b>${t}</b><p class="muted small">${p}</p></div>`;
+  view.innerHTML = `<div class="section-head" style="margin-top:0"><div><h1>${old ? 'Change your' : 'Open your'} ${B().name}${old ? ' PDF' : ''}</h1>
+      <p class="muted" style="max-width:640px;margin:8px 0 0">${old ? `Now in use: <b class="fname">${esc(old.name)}</b> (${mb(old.size)}). It stays until you have seen the new one and said yes.` : `Choose the PDF of your <i>${B().full}</i> once. You then see the real pages, and every word gets its meaning, article, plural and sound beside it.`}</p></div>
+      ${old ? '<button class="btn ghost" id="keep">Keep this PDF</button>' : `<a class="btn ghost" href="#/${route(o.id)}">${o.name}</a>`}</div>
+    ${error ? `<div class="note bad" role="alert" style="margin-bottom:12px">${error}</div>` : ''}
+    ${app.user?.admin && !old ? `<div class="card ownerbox"><div><b>You own this site</b><p class="muted small">Attach both books once. After that they open here by themselves, without choosing a PDF.</p></div><a class="btn" href="#/admin">Attach the books</a></div>` : ''}
+    <label class="drop card" id="drop">${icon('library', 34)}<b>${old ? 'Choose the right PDF or drop it here' : 'Choose the PDF or drop it here'}</b><span class="muted small">Scanned or searchable, any size</span><input type="file" id="pdf" accept="application/pdf,.pdf"></label>
+    <div class="three">${old
+    ? card('Your work stays', 'Answers, drawings and finished pages belong to the page number and stay in your account.') + card('Only on this device', 'The PDF is not uploaded. If you use another device too, change it there as well.') + card('Right PDF, wrong page numbers?', 'Keep it, open the settings wheel beside the page and choose “Page numbers do not match”.')
+    : card('It stays on this device', 'The PDF is not uploaded. On another device, open it there once too. Your answers, drawings and progress sync with your account.')
+      + card('Picked the wrong one?', 'You see its pages before it is used, and you can change it at any time with <b>Change PDF</b> above the page.')
+      + (app.user?.admin ? card('Other learners', 'They open their own PDF, unless you add their Google address in <a href="#/admin">Owner tools</a>.') : card('Skip this step', 'The site owner can attach both books to an account. If you know them, ask them to add your Google address, and the books open here by themselves.'))}
+    </div>${old ? '' : '<p class="muted small" style="margin-top:14px">No book yet? The <a href="#/learn">1,976 cards</a>, <a href="#/test">tests</a>, <a href="#/hoeren">listening practice</a> and your <a href="#/plan">plan</a> all work without it.</p>'}`;
+  if (old) $('#keep').onclick = () => { location.hash = `#/${route(R.book)}?t=${Date.now()}`; };
   const take = async (f) => {
     if (!f) return;
     const d = $('#drop'); d.classList.add('busy'); d.querySelector('b').textContent = 'Opening…';
     try {
-      const pdf = await openPdf(f), n = pdf.numPages;
-      if (n < 100 && !confirm(`This PDF has ${n} pages; the complete ${B().name} has about ${B().pages}. Use it anyway?`)) { intro(); return; }
-      const fp = await fingerprint(f), rec = { blob: f, fp, name: f.name, size: f.size, offset: B().offset, at: new Date().toISOString() };
-      try { if (navigator.storage?.persist) await navigator.storage.persist(); await idb.put('books', R.book, rec); } catch { toast('This browser did not allow saving the PDF. You can read it now, but will have to open it again next time.', 5000); }
-      R.pdf = pdf; R.file = rec;
-      const asked = Number(new URLSearchParams(location.hash.split('?')[1] || '').get('p')) || B().first; // the page a task or link was leading to
-      location.hash = `#/${route(R.book)}?p=${asked}&t=${Date.now()}`;
-    } catch (e) { intro(`This file could not be opened as a PDF (${esc(e.message)}).`); }
+      const pdf = await openPdf(f), fp = await fingerprint(f);
+      if (d.isConnected) await checkPdf({ blob: f, fp, name: f.name, size: f.size, offset: B().offset, at: new Date().toISOString() }, pdf, old);
+    } catch (e) { if (d.isConnected) intro(`This file could not be opened as a PDF (${esc(e.message)}). Please choose another one.`, old); }
   };
   $('#pdf').onchange = (ev) => take(ev.target.files[0]);
   const d = $('#drop');
   for (const t of ['dragover', 'dragenter']) d.addEventListener(t, (ev) => { ev.preventDefault(); d.classList.add('over'); });
   d.addEventListener('dragleave', () => d.classList.remove('over')); d.addEventListener('drop', (ev) => { ev.preventDefault(); d.classList.remove('over'); take(ev.dataTransfer.files[0]); });
+}
+const mb = (n) => (n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${Math.round(n / 1048576)} MB`);
+/** Share of pages without any content, from eight pages spread over the PDF. Damaged downloads open normally but show only one flat colour. */
+async function emptyPages(pdf) {
+  const n = pdf.numPages, list = [...new Set(Array.from({ length: Math.min(8, n) }, (_, i) => 1 + Math.floor(((i + 0.5) * n) / Math.min(8, n))))]; let bare = 0;
+  for (const p of list) {
+    const c = await renderPage(pdf, p, 120), { data } = c.getContext('2d').getImageData(4, 4, c.width - 8, c.height - 8); let lo = 255, hi = 0;
+    for (let i = 1; i < data.length; i += 4) { if (data[i] < lo) lo = data[i]; if (data[i] > hi) hi = data[i]; }
+    if (hi - lo < 12) bare++;
+  }
+  return bare / list.length;
+}
+/** Shows the cover and one page of the chosen PDF, says what looks wrong, and saves it only after a yes. */
+async function checkPdf(rec, pdf, old) {
+  const me = R.book, other = me === 'kb' ? 'ub' : 'kb', n = pdf.numPages, sample = 10 + rec.offset <= n ? 10 : null, warn = [];
+  const twin = await idb.get('books', other).catch(() => null);
+  if (n - rec.offset < 1 || Math.abs(n - B().pages) > 12) warn.push(`The complete ${B().name} has about ${B().pages} pages. This PDF has ${n}.`);
+  if (twin?.fp === rec.fp) warn.push(`You already use this same file as your ${BOOKS[other].name}.`);
+  view.innerHTML = `<div class="section-head" style="margin-top:0"><div><h1>Is this your ${B().name}?</h1><p class="muted" style="margin:8px 0 0"><b class="fname">${esc(rec.name)}</b><br>${n} page${n === 1 ? '' : 's'}, ${mb(rec.size)}</p></div></div>
+    <div id="pwarn" role="alert"></div>
+    <div class="ppre"><figure><canvas id="pv1" aria-label="First page of this PDF"></canvas><figcaption>First page</figcaption></figure>
+      ${sample ? '<figure><canvas id="pv2" aria-label="A page from the first chapter"></canvas><figcaption>Should show page number 10</figcaption></figure>' : ''}</div>
+    <div class="row pask"><button class="btn primary" id="useit">Yes, use this PDF</button><button class="btn ghost" id="again">Choose another PDF</button>${old ? '<button class="btn ghost" id="keep">Keep the old one</button>' : ''}</div>`;
+  const box = $('#pwarn'), tell = (swap) => { box.innerHTML = warn.length ? `<div class="note warn"><b>Please check</b><br>${warn.join('<br>')}${swap ? `<div class="row" style="margin-top:10px"><button class="btn small" id="swap">${twin ? `Replace my ${BOOKS[other].name} PDF with it` : `Use it as my ${BOOKS[other].name}`}</button></div>` : ''}</div>` : ''; if (warn.length) $('#useit').classList.replace('primary', 'ghost'); if (swap) $('#swap').onclick = () => use(other); };
+  let going = false;
+  const use = async (id) => {
+    if (going) return; going = true; $$('.pask .btn').forEach((x) => { x.disabled = true; });
+    if (id !== me) { rec = { ...rec, offset: BOOKS[id].offset }; }
+    const before = id === me ? old : twin; let kept = true;
+    try { if (navigator.storage?.persist) await navigator.storage.persist(); } catch { /* not offered */ }
+    try { await idb.put('books', id, rec); } catch {
+      // too little space for two books at once: make room, then try again. The wrong PDF must not come back either way.
+      try { await idb.del('books', id); await idb.put('books', id, rec); } catch { kept = false; }
+    }
+    if (before && before.fp !== rec.fp && (id === me ? twin : old)?.fp !== before.fp) forgetPages(before.fp).catch(() => {});
+    R.book = id; R.pdf = pdf; R.file = rec;
+    toast(kept ? `${icon('check', 15)} This is now your ${BOOKS[id].name}.` : 'This browser did not allow saving the PDF. You can read it now, but will have to open it again next time.', kept ? 2600 : 5000);
+    const asked = Number(new URLSearchParams(location.hash.split('?')[1] || '').get('p')); // the page a task or link was leading to
+    location.hash = `#/${route(id)}?${asked && id === me ? `p=${asked}&` : ''}t=${Date.now()}`;
+  };
+  $('#useit').onclick = () => use(me);
+  $('#again').onclick = () => intro('', old);
+  if (old) $('#keep').onclick = () => { location.hash = `#/${route(me)}?t=${Date.now()}`; };
+  tell(false); window.scrollTo({ top: 0, behavior: 'instant' });
+  try { await renderPage(pdf, 1, 520, $('#pv1')); if (sample && $('#pv2')) await renderPage(pdf, sample + rec.offset, 520, $('#pv2')); } catch { if (box.isConnected) { warn.push('Its pages could not be shown.'); tell(false); } }
+  const bare = await emptyPages(pdf).catch(() => 0);
+  if (bare > 0.5 && box.isConnected && !going) { warn.unshift('Most pages of this PDF are empty. The file is damaged or was not downloaded completely. Please choose another copy.'); tell(false); return; }
+  const is = await whichBook(pdf).catch(() => null);
+  if (is === other && box.isConnected && !going) { warn.unshift(`This looks like the <b>${BOOKS[other].name}</b>, not the ${B().name}.`); tell(true); }
 }
 
 // ================================================================== frame
@@ -100,13 +153,14 @@ function shell() {
       <div class="rgroup draw-only" id="tools">${[['pen', 'pen', 'Pen'], ['marker', 'marker', 'Highlighter'], ['eraser', 'eraser', 'Eraser']].map(([t, i, n]) => `<button class="ib ${t === 'pen' ? 'on' : ''}" data-tool="${t}" aria-label="${n}" title="${n}" aria-pressed="${t === 'pen'}">${icon(i, 18)}</button>`).join('')}
         ${COLORS.map((c, i) => `<button class="sw ${i ? '' : 'on'}" data-color="${c}" style="--sw:${c}" aria-label="Colour ${i + 1}"></button>`).join('')}<button class="ib" id="undo" aria-label="Undo" title="Undo">${icon('undo', 18)}</button><button class="ib" id="redo" aria-label="Redo" title="Redo">${icon('redo', 18)}</button></div>
       <span class="grow"></span><span class="rsave small muted" id="rsave" role="status"></span>
+      ${pack() ? '' : `<button class="btn small ghost" id="pfile" title="Now: ${esc(R.file.name)}" aria-label="Change PDF" data-change>${icon('library', 16)} <span>Change PDF</span></button>`}
       <button class="btn small soft" id="pdone"></button>
     </div>
     <div class="rmain">
       <div class="pscroll" id="pscroll"><div class="sheetp" id="sheetp"><canvas id="pcanvas" aria-label="Book page"></canvas><canvas id="ink"></canvas><div class="wlayer" id="wlayer" tabindex="0" role="application" aria-label="Words on this page. Use the arrow keys to move from word to word."></div><div class="flayer" id="flayer"></div><div class="pload" id="pload">${loading('Loading page…')}</div></div></div>
       <aside class="rpanel" id="rpanel" aria-label="Explanations">
         <button class="grab" id="grab" aria-label="Open or close the explanations" aria-expanded="false"><span></span></button>
-        <div class="rtabs"><div class="seg small-seg" role="tablist"><button role="tab" data-tab="words" class="on" aria-selected="true">${icon('learn', 15)} Words</button><button role="tab" data-tab="ex" aria-selected="false">${icon('check', 15)} Exercises <span id="exn"></span></button></div><span class="grow"></span><button class="ib" id="pmenu" aria-label="Book options" aria-haspopup="true">${icon('settings', 17)}</button></div>
+        <div class="rtabs"><div class="seg small-seg" role="tablist"><button role="tab" data-tab="words" class="on" aria-selected="true">${icon('learn', 15)} Words</button><button role="tab" data-tab="ex" aria-selected="false">${icon('check', 15)} Exercises <span id="exn"></span></button></div><span class="grow"></span>${pack() ? '' : `<button class="btn small ghost pfile2" data-change aria-label="Change PDF">${icon('library', 15)}<span> PDF</span></button>`}<button class="ib" id="pmenu" aria-label="Book options" aria-haspopup="true">${icon('settings', 17)}</button></div>
         <div class="pbody" id="pbody"></div>
       </aside>
       <div class="voice" id="voice"><button class="btn vgo" id="vgo">${icon('vol', 19)} Read aloud</button>
@@ -127,7 +181,7 @@ function shell() {
   $$('[data-tool]').forEach((b) => { b.onclick = () => { R.ink.tool = b.dataset.tool; $$('[data-tool]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); }); }; });
   $$('[data-color]').forEach((b) => { b.onclick = () => { R.ink.color = b.dataset.color; $$('[data-color]').forEach((x) => x.classList.toggle('on', x === b)); }; });
   $('#undo').onclick = () => R.ink.undo(); $('#redo').onclick = () => R.ink.redo();
-  $('#pdone').onclick = finishPage; $('#pmenu').onclick = options;
+  $('#pdone').onclick = finishPage; $$('[data-change]').forEach((b) => { b.onclick = change; }); $('#pmenu').onclick = options;
   $$('[data-tab]').forEach((b) => { b.onclick = () => { tab(b.dataset.tab); }; });
   $('#grab').onclick = () => sheet(!$('#rpanel').classList.contains('up'));
   wireWords(); wireVoice();
@@ -152,7 +206,7 @@ function zoom(z) {
   R.zoom = Math.min(4, Math.max(0.6, z)); size(); s.scrollLeft = fx * s.scrollWidth - s.clientWidth / 2; s.scrollTop = fy * s.scrollHeight - s.clientHeight / 2;
   clearTimeout(R.zt); R.zt = setTimeout(paint, 160);
 }
-function size() { const w = Math.max(260, $('#pscroll').clientWidth - (innerWidth <= 900 ? 12 : 28)) * R.zoom; const p = $('#sheetp'); p.style.width = `${w}px`; p.style.aspectRatio = String(R.aspect || 0.71); $('#zlabel').textContent = `${Math.round(R.zoom * 100)}%`; return w; }
+function size() { const w = Math.max(260, $('#pscroll').clientWidth - (innerWidth <= 900 ? 12 : 32)) * R.zoom; const p = $('#sheetp'); p.style.width = `${w}px`; p.style.aspectRatio = String(R.aspect || 0.71); $('#zlabel').textContent = `${Math.round(R.zoom * 100)}%`; return w; }
 /** Draws the PDF page sharply for the current size. Overlays use fractions of the page and never have to move. */
 async function paint() {
   const id = ++R.paintId || (R.paintId = 1), w = size(), px = Math.min(3200, Math.round(w * Math.min(2, devicePixelRatio || 1)));
@@ -560,16 +614,19 @@ async function finishPage() {
   const done = !R.doneAt;
   try { await api('PUT', `/api/books/${R.book}/${R.page}/done`, { done }); R.doneAt = done ? new Date().toISOString() : null; app.plan = null; doneButton(); if (done) { toast(`${icon('check', 15)} Page ${R.page} finished. It counts in your plan and calendar.`); } } catch (e) { toast(esc(e.message)); }
 }
+/** Leaves the page and lets the learner choose another PDF. The one in use stays until then. */
+const change = () => { location.hash = `#/${route(R.book)}?change=1&p=${R.page}`; };
 function options() {
   const old = $('.menu'); if (old) { old.remove(); return; }
-  const m = document.createElement('div'); m.className = 'menu card'; m.innerHTML = pack() ? `<b>${esc(R.file.name)}</b><span class="muted small">${R.pdf.numPages} pages, attached to your account</span><button data-o="clear">${icon('eraser', 15)} Clear my drawing on this page</button>` : `<b>${esc(R.file.name)}</b><span class="muted small">${(R.file.size / 1048576).toFixed(0)} MB, on this device only</span>
-    <button data-o="all">${icon('layers', 15)} Read all pages now</button><button data-o="shift">${icon('sync', 15)} Page numbers do not match</button><button data-o="clear">${icon('eraser', 15)} Clear my drawing on this page</button><button data-o="remove">${icon('x', 15)} Remove this PDF from the device</button><div class="small muted" id="allp"></div>`;
+  const m = document.createElement('div'); m.className = 'menu card'; m.innerHTML = pack() ? `<b>${esc(R.file.name)}</b><span class="muted small">${R.pdf.numPages} pages, attached to your account</span><button data-o="clear">${icon('eraser', 15)} Clear my drawing on this page</button>` : `<b class="fname">${esc(R.file.name)}</b><span class="muted small">${mb(R.file.size)}, on this device only</span>
+    <button data-o="change">${icon('library', 15)} Change this PDF</button><button data-o="all">${icon('layers', 15)} Read all pages now</button><button data-o="shift">${icon('sync', 15)} Page numbers do not match</button><button data-o="clear">${icon('eraser', 15)} Clear my drawing on this page</button><button data-o="remove">${icon('x', 15)} Remove this PDF from the device</button><div class="small muted" id="allp"></div>`;
   $('.rtabs').append(m); const off = (ev) => { if (!m.contains(ev.target) && !ev.target.closest('#pmenu')) { m.remove(); document.removeEventListener('pointerdown', off); } }; setTimeout(() => document.addEventListener('pointerdown', off));
   m.onclick = async (ev) => {
     const o = ev.target.closest('[data-o]')?.dataset.o; if (!o) return;
+    if (o === 'change') { change(); return; }
     if (o === 'shift') { const n = Number(prompt(`Which page number is printed on the page you see now? (The site thinks ${R.page}.)`, R.page)); if (Number.isInteger(n) && n > 0) { R.file = { ...R.file, offset: pdfPage(R.page) - n }; await idb.put('books', R.book, R.file); m.remove(); show(n); } }
     if (o === 'clear' && confirm('Erase everything you drew on this page? You can undo this in Draw mode.')) { R.ink.snapshot(); R.ink.s = []; R.ink.draw(); R.data.ink = []; touch(); m.remove(); }
-    if (o === 'remove' && confirm('Remove the PDF from this device? Your answers, drawings and progress stay in your account.')) { await idb.del('books', R.book); await idb.clear('pages', `${R.file.fp}:`); R.pdf = null; location.hash = `#/${route(R.book)}?t=${Date.now()}`; }
+    if (o === 'remove' && confirm('Remove the PDF from this device? Your answers, drawings and progress stay in your account.')) { await idb.del('books', R.book); await forgetPages(R.file.fp); R.pdf = null; location.hash = `#/${route(R.book)}?t=${Date.now()}`; }
     if (o === 'all') {
       const { first, last } = B(), pages = Array.from({ length: last - first + 1 }, (_, i) => first + i); let n = 0; const l = $('#allp'); ev.target.closest('button').disabled = true;
       for (const p of pages) readPage(R.file, R.pdf, pdfPage(p), { urgent: false }).then(() => { n++; if (l.isConnected) l.textContent = n === pages.length ? 'All pages are ready.' : `Read ${n} of ${pages.length} pages. You can keep studying.`; }).catch(() => {});

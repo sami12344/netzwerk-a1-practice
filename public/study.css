@@ -14,6 +14,10 @@
 
 /* ---------------------------------------------------------------- open your own PDF */
 .drop { display: grid; justify-items: center; gap: 6px; padding: 46px 20px; border: 2px dashed var(--line-2); border-radius: var(--radius); background: var(--surface); cursor: pointer; text-align: center; } .drop:hover, .drop.over { border-color: var(--ink); background: var(--surface-2); }
+.fname { overflow-wrap: anywhere; } .ownerbox { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; justify-content: space-between; margin-bottom: 14px; border: 1.5px solid var(--ink); } .ownerbox p { margin: 4px 0 0; }
+.ppre { display: grid; grid-template-columns: repeat(2, minmax(0, 260px)); gap: 18px; margin: 16px 0 20px; } .ppre figure { margin: 0; } .ppre canvas { display: block; width: 100%; height: auto; min-height: 120px; background: #fff; border: 1.5px solid var(--line-2); border-radius: 6px; } .ppre figcaption { margin-top: 7px; font-size: 15px; color: var(--muted); }
+.mybook { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 9px 0; border-top: 1px solid var(--line); } .mybook:first-of-type { border-top: 0; } .mybook .btn { flex: none; }
+.reader[data-mode="draw"] #pfile span, .pfile2 { display: none; }
 .drop input { position: absolute; opacity: 0; width: 1px; height: 1px; } .drop:focus-within { outline: 3px solid var(--focus); } .drop.busy { opacity: .6; pointer-events: none; }
 
 /* ---------------------------------------------------------------- reader */
@@ -129,12 +133,14 @@ body.reading .c-br { right: calc(min(460px, 38vw) + 22px); } body.reading .c-tr 
 }
 @media (min-width: 761px) and (max-width: 1000px) { #pdone span { display: none; } #pdone { width: 46px; padding: 0; } }
 @media (max-width: 760px) {
+  #pfile { display: none; } .pfile2 { display: inline-flex; min-height: 36px; padding: 0 9px; gap: 5px; }
   .rbar { padding: 6px 8px; gap: 6px; justify-content: space-between; } .rbar .grow { display: none; } .rbar .rgroup:nth-of-type(2) { display: none; } #pch { max-width: 86px; margin-left: 2px; padding: 4px; } #modes button { padding: 8px 7px; } #modes { gap: 0; padding: 2px; } #modes span, #pdone span { display: none; } #pdone { width: 40px; padding: 0; } .pno input[type=number] { width: 48px; } .rbar .ib { min-width: 30px; padding: 0; }
   body.authed.reading main { padding: 0; } body.reading .reader { height: calc(100dvh - var(--bar-h) - 62px - env(safe-area-inset-bottom)); }
   .tm.c-br, .tm.c-bl { bottom: calc(74px + env(safe-area-inset-bottom)); } body.reading .tm.c-br, body.reading .tm.c-bl { bottom: calc(144px + env(safe-area-inset-bottom)); } .tm:not(.is-on) .tmini { padding: 0 7px; } .tm:not(.is-on) .tmini > :not(.tring) { display: none; } body.reading:has(.rpanel.up) .tm.c-br, body.reading:has(.rpanel.up) .tm.c-bl { bottom: auto; top: 120px; }
   .dock { bottom: calc(74px + env(safe-area-inset-bottom)); } .fl { min-width: calc(50% - 6px); flex: 1; } .task { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) { .rpanel, .exb > svg { transition: none; } }
+@media (max-width: 350px) { .pfile2 span { display: none; } }
 @media (max-width: 520px) { .voice { max-width: calc(100% - 12px); } .vbar { gap: 3px; padding: 6px; } .vbar .ib { min-width: 36px; width: 36px; flex: none; } .vplay { width: 48px; height: 48px; } .vpos { min-width: 0; padding: 0 5px; } .vpos b { display: none; } .vbar select { width: 88px; padding: 4px 6px; font-size: 15px; } }
 /* the focus timer moves up while the reading player is open */
 @media (max-width: 1240px) { body.reading:has(#vbar:not([hidden])) .tm.c-br, body.reading:has(#vbar:not([hidden])) .tm.c-bl { bottom: auto; top: 128px; } }

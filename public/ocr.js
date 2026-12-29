@@ -52,10 +52,12 @@ async function textLayer(pdf, n) {
   return out;
 }
 
-const jobs = []; let busy = false; const waiting = new Map();
+const jobs = []; let busy = false; const waiting = new Map(), dropped = new Set();
+/** Forgets the recognised pages of a PDF that is no longer used, also the one that is being read right now. */
+export function forgetPages(fp) { dropped.add(fp); return idb.clear('pages', `${fp}:`); }
 /** Reads one page. Pages asked for by the learner jump ahead of background work. */
 export function readPage(book, pdf, n, { urgent = true } = {}) {
-  const key = `${book.fp}:${String(n).padStart(3, '0')}`;
+  const key = `${book.fp}:${String(n).padStart(3, '0')}`; dropped.delete(book.fp);
   if (waiting.has(key)) { const j = jobs.find((x) => x.key === key); if (j && urgent) j.urgent = true; return waiting.get(key); }
   const p = (async () => {
     const hit = await idb.get('pages', key).catch(() => null);
@@ -70,7 +72,20 @@ async function pump() {
   if (busy || !jobs.length) return;
   busy = true;
   const i = Math.max(0, jobs.findIndex((j) => j.urgent)), j = jobs.splice(i, 1)[0];
-  try { const r = await scan(j.pdf, j.n); await idb.put('pages', j.key, r).catch(() => {}); j.ok(r); } catch (e) { j.no(e); } finally { busy = false; pump(); }
+  try { const r = j.run ? await j.run() : await scan(j.pdf, j.n); if (!j.run && !dropped.has(j.book.fp)) await idb.put('pages', j.key, r).catch(() => {}); j.ok(r); } catch (e) { j.no(e); } finally { busy = false; pump(); }
+}
+/** Which of the two books a PDF is, read from its first pages: 'kb', 'ub', or null when they do not say. */
+export function whichBook(pdf) {
+  return new Promise((ok, no) => { jobs.push({ key: `cover:${Math.random()}`, urgent: true, run: () => cover(pdf), ok, no }); pump(); });
+}
+export function bookName(text) { const t = text.toLowerCase().replace(/u\u0308/g, 'ü'), ub = /[üu]bungs\s?buch/.test(t), kb = /kurs\s?buch/.test(t); return ub === kb ? null : ub ? 'ub' : 'kb'; }
+async function cover(pdf) {
+  for (let n = 1; n <= Math.min(3, pdf.numPages); n++) {
+    let words = await textLayer(pdf, n).catch(() => []);
+    if (words.length < 3) { const w = await reader(); await w.setParameters({ tessedit_pageseg_mode: '11', tessedit_char_whitelist: '' }); const r = await w.recognize(await renderPage(pdf, n, 1100), {}, { blocks: true, text: false }); words = flat(r.data.blocks); }
+    const is = bookName(words.map((x) => x.text).join(' ')); if (is) return is;
+  }
+  return null;
 }
 async function scan(pdf, n) {
   const canvas = await renderPage(pdf, n, OCR_WIDTH), W = canvas.width, H = canvas.height, ctx = canvas.getContext('2d', { willReadFrequently: true });

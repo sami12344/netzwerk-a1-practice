@@ -59,7 +59,7 @@ Light and dark theme, phone, tablet and desktop, keyboard control, and reduced m
 ## Copyright and privacy
 
 - **This repository contains no textbook pages, exercises, recordings or glossary data.** *Netzwerk neu* is © Ernst Klett Sprachen GmbH; this is an independent study project and is not affiliated with or endorsed by the publisher.
-- PDFs and recordings you open stay in your browser. They are never uploaded. Spoken German comes from a voice of the browser or device; without one, the sentence being read is requested from Google Translate's speech service.
+- PDFs and recordings you open stay in your browser. They are never uploaded. A PDF is shown and checked before it is used (wrong book, missing or empty pages), and **Change PDF** replaces it at any time without losing answers. Spoken German comes from a voice of the browser or device; without one, the sentence being read is requested from Google Translate's speech service.
 - The site owner can attach their own copy of the two books. It is stored in the site's private database and opens only for the owner and the Google addresses the owner lists; the server refuses everybody else.
 - Progress is stored per account. Details are in the [privacy policy](https://netzwerk-a1-practice.vercel.app/privacy.html).
 

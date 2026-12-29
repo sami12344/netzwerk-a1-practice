@@ -300,6 +300,7 @@ function settingsHtml() {
     <div class="set-group"><b>Daily goal</b>
       <div class="seg">${[10, 20, 30, 50, 100].map((g) => `<button data-goal="${g}" class="${app.prefs.goal === g ? 'on' : ''}" aria-pressed="${app.prefs.goal === g}">${g}</button>`).join('')}</div>
       <p class="muted small">Words answered per day. A small goal you hit every day beats a big one you skip.</p></div>
+    ${app.user ? '<div class="set-group" data-mybooks hidden></div>' : ''}
     ${app.user ? `<div class="set-group"><b>Account</b>
       <div class="row">${app.user.picture ? `<img class="avatar" src="${esc(app.user.picture)}" alt="" referrerpolicy="no-referrer">` : ''}<div><div>${esc(app.user.name || 'Learner')}</div><div class="muted small">${esc(app.user.email || '')}</div></div></div>
       <div class="row" style="margin-top:12px">${app.user.admin ? `<a class="btn soft small" href="#/admin">${icon('settings', 15)} Owner tools</a>` : ''}<button class="btn ghost small" data-signout>${icon('out', 15)} Sign out</button></div></div>` : ''}
@@ -309,8 +310,18 @@ function wireSettings(root, redraw) {
   $$('[data-lang]', root).forEach((b) => { b.onclick = () => { setPrefs({ lang: b.dataset.lang }); redraw(); refreshView(); }; });
   $$('[data-theme-set]', root).forEach((b) => { b.onclick = () => { setPrefs({ theme: b.dataset.themeSet }); redraw(); }; });
   $$('[data-goal]', root).forEach((b) => { b.onclick = () => { setPrefs({ goal: Number(b.dataset.goal) }); redraw(); refreshView(); }; });
+  const mine = $('[data-mybooks]', root); if (mine) myBooks(mine).catch(() => {});
   const so = $('[data-signout]', root);
   if (so) so.onclick = signOut;
+}
+/** Which PDF each book uses here, with the way to change it. */
+async function myBooks(box) {
+  const { idb } = await import('./db.js'), at = await loadBooks().catch(() => ({})), rows = [];
+  for (const [id, path] of [['kb', 'kursbuch'], ['ub', 'uebungsbuch']]) {
+    const f = at[id]?.attached ? null : await idb.get('books', id).catch(() => null);
+    rows.push(`<div class="mybook"><div><b lang="de">${NAMES[id]}</b><div class="muted small fname">${at[id]?.attached ? 'Attached, opens by itself' : f ? esc(f.name) : 'No PDF chosen on this device'}</div></div>${at[id]?.attached ? `<a class="btn ghost small" href="#/${path}">Open</a>` : `<a class="btn ghost small" href="#/${path}?change=1">${f ? 'Change PDF' : 'Choose PDF'}</a>`}</div>`);
+  }
+  box.innerHTML = `<b>Your books</b>${rows.join('')}`; box.hidden = false;
 }
 function openSettings() {
   closeSheet();
