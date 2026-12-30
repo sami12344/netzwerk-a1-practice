@@ -67,6 +67,14 @@ describe('the player', () => {
     v.load([line('neue Seite')]); await sleep(120); assert.equal(log.at(-1), 'neue Seite');
     v.pause(); const n = log.length; v.load(LINES); await sleep(200); assert.equal(log.length, n); assert.equal(v.i, 0); v.stop();
   });
+  test('voices and sound files that do not report their words: the word follows the time', async () => {
+    const heard = [], mute = { get speaking() { return true; }, pending: false, resume() {}, cancel() {}, speak(u) { u.onstart?.(); } };
+    const v = new Reader({ word: (i) => heard.push(i) }, { speechSynthesis: mute, SpeechSynthesisUtterance: Utterance, pickVoice: () => ({ lang: 'de-DE' }) }); v.pace = 25;
+    v.load(LINES); v.play(); await sleep(900); v.stop(); const n = heard.length; assert.ok(new Set(heard).size >= 3 && heard.every((x, k) => !k || x >= heard[k - 1]), heard.join()); await sleep(200); assert.equal(heard.length, n);
+    const seen = []; let el; class Sound { constructor() { el = this; this.paused = true; this.duration = 2; this.currentTime = 0; } play() { this.paused = false; return Promise.resolve(); } pause() { this.paused = true; } }
+    const f = new Reader({ word: (i) => seen.push(i) }, { Audio: Sound, pickVoice: () => null }); f.load(LINES); f.play(); await sleep(150); el.currentTime = 1; await sleep(150); el.currentTime = 1.9; await sleep(150); f.stop();
+    assert.equal(seen[0], 0); assert.ok(seen.includes(3) || seen.includes(2)); assert.equal(seen.at(-1), 5);
+  });
   test('when something else takes the voice away it pauses instead of skipping', async () => {
     const { v, seen, ss } = player(); v.load(LINES); v.play(); await sleep(25); ss.cancel(); await sleep(30); assert.equal(v.state, 'pause'); assert.equal(v.i, 0); assert.ok(!seen.includes('end'));
   });

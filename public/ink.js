@@ -12,6 +12,7 @@ export class Ink {
   snapshot() { this.undoStack.push(this.s.slice()); if (this.undoStack.length > 60) this.undoStack.shift(); this.redoStack = []; }
   down(e) {
     if (!this.on || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (e.pointerType === 'touch' && !e.isPrimary) return; // the second finger enlarges the page
     if (this.pen && e.pointerType === 'touch') return; // palm rejection once a stylus was used
     if (e.pointerType === 'pen') this.pen = true;
     e.preventDefault(); this.c.setPointerCapture(e.pointerId);
@@ -29,6 +30,8 @@ export class Ink {
     if (this.erasing) { this.erasing = false; if (this.undoStack.at(-1)?.length === this.s.length) this.undoStack.pop(); else this.onChange(this.s); return; }
     if (this.cur) { this.cur = null; this.onChange(this.s); }
   }
+  /** Forgets the line that has just begun, because it turned out to be two fingers. */
+  cancel() { if (this.erasing) { this.up(); return; } if (this.cur) { this.cur = null; this.s = this.undoStack.pop() || []; this.draw(); } }
   erase([x, y]) { const n = this.s.length; this.s = this.s.filter((s) => { for (let i = 0; i < s.p.length; i += 2) if (Math.hypot(s.p[i] - x, (s.p[i + 1] - y) * 1.38) < 130 + s.w / 2) return false; return true; }); if (n !== this.s.length) this.draw(); }
   undo() { if (!this.undoStack.length) return; this.redoStack.push(this.s); this.s = this.undoStack.pop(); this.draw(); this.onChange(this.s); }
   redo() { if (!this.redoStack.length) return; this.undoStack.push(this.s); this.s = this.redoStack.pop(); this.draw(); this.onChange(this.s); }

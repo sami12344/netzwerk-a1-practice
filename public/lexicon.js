@@ -380,6 +380,8 @@ export function createLexicon(vocab) {
       const p = x.a.pos, isCap = /^[A-ZÄÖÜ]/.test(w);
       if (isCap && !first && (p === 'noun' || p === 'name')) s += 4;
       if (isCap && first && p === 'noun' && /^(der|die|das|ein|eine)$/i.test(prev)) s += 4;
+      // "Zahlen und Buchstaben", "Fragen zu Orten": nouns, unless the verb is meant: "Zahlen Sie", "Zahlen, bitte!", "Fragen und antworten Sie"
+      if (isCap && first && p === 'noun' && /^(Zahlen|Fragen|Antworten|Bitten)$/.test(w) && (core.filter(Boolean).length > 1 || w === 'Zahlen') && !/^(Sie|wir|bitte)$/i.test(next) && !(/^(und|oder)$/.test(next) && /^\p{Ll}/u.test(core[i + 2] || ''))) s += 5;
       if (!isCap && p === 'noun') s -= 6;
       if (p === 'verb' && x.key === 'v3' && /^(er|sie|es|man|wer|das)$/i.test(prev + '')) s += 2;
       if (p === 'verb' && ['base'].includes(x.key) && /^(Sie|wir|sie)$/.test(next)) s += 2;

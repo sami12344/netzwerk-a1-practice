@@ -154,7 +154,7 @@ function toast(html, ms = 2600) {
   t.className = 'toast'; t.setAttribute('role', 'status'); t.innerHTML = html;
   document.body.append(t);
   setTimeout(() => t.classList.add('out'), ms);
-  setTimeout(() => t.remove(), ms + 400);
+  setTimeout(() => t.remove(), ms + 400); return t;
 }
 function xpPop(text, anchor) {
   if (calm()) return;

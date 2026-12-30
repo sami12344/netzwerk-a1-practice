@@ -1,12 +1,13 @@
 // Kursbuch and Übungsbuch: the learner's own PDF next to an explanation of every word, with typing, drawing and checked exercises.
-import { app, $, $$, esc, icon, api, toast, view, calm, xpPop, loading, typing, local, fmtDate, loadBooks } from './app.js';
+import { app, $, $$, esc, icon, api, toast, view, calm, xpPop, loading, typing, local, fmtDate, loadBooks, lang } from './app.js';
 import { idb, fingerprint } from './db.js';
 import { openPdf, renderPage, readPage, cancelBackground, pdfText, whichBook, forgetPages } from './ocr.js';
 import { buildPage, mergePasses, BOOKS, chapterOfPage, partOfPage, partLabel } from './layout.js';
-import { lexicon, entryHtml, tipHtml, mergeAI, saveWord, tone, meant } from './explain.js';
+import { lexicon, entryHtml, tipHtml, mergeAI, saveWord, tone, meant, head } from './explain.js';
 import { compareAnswer, parseKey } from './grade.js';
 import { Ink, COLORS } from './ink.js';
 import { Reader, script, germanVoices, pickVoice } from './voice.js';
+import { small, look, setLook, startBars, stopBars, showBars, hideBars, barsOut, covered, steady, workMode, noHint, wireTurns, wirePinch } from './calmview.js';
 
 const R = { revs: {}, book: null, file: null, pdf: null, page: 0, zoom: 1, mode: 'read', tab: 'words', data: null,  units: [], ai: {}, sel: null, saveT: null, seq: 0, subs: [], doneAt: null, status: { enabled: false } };
 const B = () => BOOKS[R.book];
@@ -56,15 +57,15 @@ export async function renderBook(bookId, params) {
   api('GET', '/api/ai').then((s) => { R.status = s; if (R.page) { drawPanel(); } }).catch(() => {});
   R.done = new Set((await api('GET', `/api/books/${bookId}`).catch(() => ({ pages: [] }))).pages.filter((p) => p.doneAt).map((p) => p.page));
   const want = Number(params.get('p')) || local.get(`nw.page.${bookId}`, 0) || B().first;
-  shell();
+  shell(); startBars();
   await show(Math.min(Math.max(want, 1), last), params.get('w') ? Number(params.get('w')) : null, params.get('ex'));
 }
-export function leaveBook() { V.stop(); document.body.classList.remove('reading'); if (R.dirty) save(); clearTimeout(R.saveT); hideTip(); cancelBackground(); R.page = 0; app.bookKeys = null; }
+export function leaveBook() { V.stop(); stopBars(); document.body.classList.remove('reading'); if (R.dirty) save(); clearTimeout(R.saveT); hideTip(); cancelBackground(); R.page = 0; app.bookKeys = null; }
 
 /** Choosing a PDF, for the first time or (old) instead of the one in use. The old one stays until the learner has seen the new pages and said yes. */
 function intro(error = '', old = null) {
   const o = BOOKS[R.book === 'kb' ? 'ub' : 'kb'];
-  document.body.classList.remove('reading');
+  document.body.classList.remove('reading'); stopBars();
   const card = (t, p) => `<div class="card"><b>${t}</b><p class="muted small">${p}</p></div>`;
   view.innerHTML = `<div class="section-head" style="margin-top:0"><div><h1>${old ? 'Change your' : 'Open your'} ${B().name}${old ? ' PDF' : ''}</h1>
       <p class="muted" style="max-width:640px;margin:8px 0 0">${old ? `Now in use: <b class="fname">${esc(old.name)}</b> (${mb(old.size)}). It stays until you have seen the new one and said yes.` : `Choose the PDF of your <i>${B().full}</i> once. You then see the real pages, and every word gets its meaning, article, plural and sound beside it.`}</p></div>
@@ -144,6 +145,7 @@ async function checkPdf(rec, pdf, old) {
 
 // ================================================================== frame
 function shell() {
+  R.mode = 'read';
   view.innerHTML = `<div class="reader" id="reader" data-mode="read" data-book="${R.book}">
     <div class="rbar" role="toolbar" aria-label="Book tools">
       <div class="rgroup"><button class="ib" id="pprev" aria-label="Previous page">${icon('left', 18)}</button><label class="pno"><span class="sr">Page</span><input type="number" id="pno" inputmode="numeric"></label><button class="ib" id="pnext" aria-label="Next page">${icon('right', 18)}</button>
@@ -152,30 +154,33 @@ function shell() {
       <div class="seg small-seg" id="modes" role="radiogroup" aria-label="What tapping the page does">${[['read', 'eye', 'Read'], ['type', 'type', 'Type'], ['draw', 'pen', 'Draw']].map(([m, i, t]) => `<button role="radio" data-m="${m}" aria-checked="${m === 'read'}" class="${m === 'read' ? 'on' : ''}">${icon(i, 15)} <span>${t}</span></button>`).join('')}</div>
       <div class="rgroup draw-only" id="tools">${[['pen', 'pen', 'Pen'], ['marker', 'marker', 'Highlighter'], ['eraser', 'eraser', 'Eraser']].map(([t, i, n]) => `<button class="ib ${t === 'pen' ? 'on' : ''}" data-tool="${t}" aria-label="${n}" title="${n}" aria-pressed="${t === 'pen'}">${icon(i, 18)}</button>`).join('')}
         ${COLORS.map((c, i) => `<button class="sw ${i ? '' : 'on'}" data-color="${c}" style="--sw:${c}" aria-label="Colour ${i + 1}"></button>`).join('')}<button class="ib" id="undo" aria-label="Undo" title="Undo">${icon('undo', 18)}</button><button class="ib" id="redo" aria-label="Redo" title="Redo">${icon('redo', 18)}</button></div>
-      <span class="grow"></span><span class="rsave small muted" id="rsave" role="status"></span>
+      <span class="grow"></span>
       ${pack() ? '' : `<button class="btn small ghost" id="pfile" title="Now: ${esc(R.file.name)}" aria-label="Change PDF" data-change>${icon('library', 16)} <span>Change PDF</span></button>`}
       <button class="btn small soft" id="pdone"></button>
     </div>
     <div class="rmain">
-      <div class="pscroll" id="pscroll"><div class="sheetp" id="sheetp"><canvas id="pcanvas" aria-label="Book page"></canvas><canvas id="ink"></canvas><div class="wlayer" id="wlayer" tabindex="0" role="application" aria-label="Words on this page. Use the arrow keys to move from word to word."></div><div class="flayer" id="flayer"></div><div class="pload" id="pload">${loading('Loading page…')}</div></div></div>
+      <div class="pscroll" id="pscroll"><div class="sheetp" id="sheetp"><canvas id="pcanvas" aria-label="Book page"></canvas><canvas id="ink"></canvas><div class="wlayer" id="wlayer" tabindex="0" role="application" aria-label="Words on this page. Use the arrow keys to move from word to word."></div><div class="flayer" id="flayer"></div><div class="pload" id="pload">${loading('Loading page…')}</div></div>
+        <div class="pfoot"><button class="btn small ghost" id="fprev"></button><button class="btn small ghost" id="fnext"></button></div></div>
       <aside class="rpanel" id="rpanel" aria-label="Explanations">
         <button class="grab" id="grab" aria-label="Open or close the explanations" aria-expanded="false"><span></span></button>
         <div class="rtabs"><div class="seg small-seg" role="tablist"><button role="tab" data-tab="words" class="on" aria-selected="true">${icon('learn', 15)} Words</button><button role="tab" data-tab="ex" aria-selected="false">${icon('check', 15)} Exercises <span id="exn"></span></button></div><span class="grow"></span>${pack() ? '' : `<button class="btn small ghost pfile2" data-change aria-label="Change PDF">${icon('library', 15)}<span> PDF</span></button>`}<button class="ib" id="pmenu" aria-label="Book options" aria-haspopup="true">${icon('settings', 17)}</button></div>
         <div class="pbody" id="pbody"></div>
       </aside>
-      <div class="voice" id="voice"><button class="btn vgo" id="vgo">${icon('vol', 19)} Read aloud</button>
+      <div class="voice" id="voice"><button class="btn vgo" id="vgo" aria-label="Read aloud" title="Read aloud">${icon('vol', 20)} <span>Read aloud</span></button>
         <div class="vbar" id="vbar" role="group" aria-label="Reading voice" hidden>
-          <button class="ib" id="vprev" aria-label="Sentence before" title="Sentence before">${icon('left', 20)}</button><button class="vplay" id="vplay"></button><button class="ib" id="vnext" aria-label="Next sentence" title="Next sentence">${icon('right', 20)}</button>
-          <span class="vpos" id="vpos"></span>
-          <select id="vrate" aria-label="Reading speed" title="Reading speed">${RATES.map(([r, n]) => `<option value="${r}" ${r === V.rate ? 'selected' : ''}>${n}</option>`).join('')}</select>
-          <select id="vwho" aria-label="Voice" title="Voice" hidden></select>
+          <span class="vpos" id="vpos"></span><button class="ib" id="vprev" aria-label="Sentence before" title="Sentence before">${icon('left', 21)}</button><button class="vplay" id="vplay"></button><button class="ib" id="vnext" aria-label="Next sentence" title="Next sentence">${icon('right', 21)}</button>
+          <label class="vsel" title="Reading speed"><span id="vrl" aria-hidden="true">${V.rate}×</span><select id="vrate" aria-label="Reading speed">${RATES.map(([r, n]) => `<option value="${r}" ${r === V.rate ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+          <label class="vsel vwho" id="vwhob" title="Voice" hidden><span aria-hidden="true">${icon('settings', 17)}</span><select id="vwho" aria-label="Voice"></select></label>
           <button class="ib" id="vx" aria-label="Stop reading aloud" title="Stop">${icon('x', 18)}</button>
           <button class="btn small vhere" id="vhere" hidden>${icon('play', 14)} Read from the word I tapped</button>
         </div></div>
+      <div class="duo" id="duo" hidden><button class="duo-t" id="duot" title="Open the word list"><span class="duo-1" id="duo1"></span><span class="duo-2" id="duo2"></span></button><button class="ib" id="duox" aria-label="Do not show these two lines">${icon('x', 16)}</button></div>
+      <div class="pflash" id="pflash" role="status"></div><div class="pull" id="pull" aria-hidden="true"></div>
+      <span class="rsave small muted" id="rsave" role="status"></span>
     </div><div class="stamp-tip" id="tip" role="tooltip" hidden></div></div>`;
   R.ink = new Ink($('#ink'), [], (s) => { R.data.ink = s; touch(); });
-  $('#pprev').onclick = () => show(R.page - 1); $('#pnext').onclick = () => show(R.page + 1);
-  $('#pno').onchange = (ev) => show(Number(ev.target.value)); $('#pch').onchange = (ev) => show(Number(ev.target.value));
+  $('#pprev').onclick = () => show(R.page - 1); $('#pnext').onclick = () => show(R.page + 1); $('#fprev').onclick = () => turn(-1); $('#fnext').onclick = () => turn(1);
+  for (const q of ['#pno', '#pch']) $(q).onchange = (ev) => { ev.target.blur(); show(Number(ev.target.value)); };
   $('#zin').onclick = () => zoom(R.zoom * 1.2); $('#zout').onclick = () => zoom(R.zoom / 1.2); $('#zfit').onclick = () => zoom(1);
   $$('#modes [data-m]').forEach((b) => { b.onclick = () => mode(b.dataset.m); });
   $$('[data-tool]').forEach((b) => { b.onclick = () => { R.ink.tool = b.dataset.tool; $$('[data-tool]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); }); }; });
@@ -184,9 +189,12 @@ function shell() {
   $('#pdone').onclick = finishPage; $$('[data-change]').forEach((b) => { b.onclick = change; }); $('#pmenu').onclick = options;
   $$('[data-tab]').forEach((b) => { b.onclick = () => { tab(b.dataset.tab); }; });
   $('#grab').onclick = () => sheet(!$('#rpanel').classList.contains('up'));
-  wireWords(); wireVoice();
+  wireWords(); wireVoice(); wireSheet();
+  R.turns = wireTurns($('#pscroll'), $('#sheetp'), { can: (el) => R.mode !== 'draw' && !el.closest?.('input, textarea, select'), turn, hint: pullHint });
+  wirePinch($('#pscroll'), $('#sheetp'), { zoom: () => R.zoom, set: zoomAt, begin: () => { R.ink.cancel(); hideTip(); } });
   app.keys = (ev) => {
     if (typing(ev)) return;
+    if (ev.key === 'Escape' && small() && sheetUp()) { sheet(false); return; }
     if (ev.key === ' ' && V.state !== 'off' && !ev.target.closest?.('button, select, a, [data-entry]')) { ev.preventDefault(); V.toggle(); return; }
     if (ev.key === 'PageDown' || (ev.key === 'ArrowRight' && document.activeElement !== $('#wlayer'))) { ev.preventDefault(); show(R.page + 1); } else if (ev.key === 'PageUp' || (ev.key === 'ArrowLeft' && document.activeElement !== $('#wlayer'))) { ev.preventDefault(); show(R.page - 1); }
   };
@@ -197,16 +205,59 @@ function shell() {
 function mode(m) {
   R.mode = m; $('#reader').dataset.mode = m; hideTip(); R.ink.enable(m === 'draw');
   $$('#modes [data-m]').forEach((b) => { const on = b.dataset.m === m; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
-  if (m !== 'read' && R.tab !== 'ex') tab('ex');
+  if (m !== 'read' && R.tab !== 'ex') { if (small()) { R.tab = 'ex'; tabs(); drawPanel(); } else tab('ex'); } // on a phone the page stays free to write on
+  if (m !== 'read' && small()) sheet(false);
+  workMode(m !== 'read');
 }
-function tab(t) { R.tab = t; $$('[data-tab]').forEach((b) => { const on = b.dataset.tab === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); }); drawPanel(); if (innerWidth <= 900) sheet(true); }
-function sheet(up) { const p = $('#rpanel'); if (!p) return; p.classList.toggle('up', up); $('#grab').setAttribute('aria-expanded', up); }
+const tabs = () => $$('[data-tab]').forEach((b) => { const on = b.dataset.tab === R.tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+function tab(t) { R.tab = t; tabs(); drawPanel(); if (small()) sheet(true); }
+const sheetUp = () => !!$('#rpanel')?.classList.contains('up');
+function sheet(up) {
+  const p = $('#rpanel'); if (!p) return; p.classList.toggle('up', up); document.body.classList.toggle('sheet-up', up); $('#grab').setAttribute('aria-expanded', up);
+  if (up) { noHint(); hideTip(); hideBars(); }
+}
+/** The sheet follows a finger on its upper edge. */
+function wireSheet() {
+  let y = null; const p = $('#rpanel');
+  for (const h of [$('#grab'), $('.rtabs')]) {
+    h.addEventListener('touchstart', (ev) => { y = small() && ev.touches.length === 1 && !ev.target.closest('.menu') ? ev.touches[0].clientY : null; }, { passive: true });
+    h.addEventListener('touchmove', (ev) => { if (y == null) return; const d = ev.touches[0].clientY - y; if (sheetUp() && d > 0) { p.style.transition = 'none'; p.style.transform = `translateY(${d}px)`; } }, { passive: true });
+    for (const t of ['touchend', 'touchcancel']) h.addEventListener(t, (ev) => { if (y == null) return; const d = (ev.changedTouches[0]?.clientY ?? y) - y; y = null; p.style.transition = ''; p.style.transform = ''; if (Math.abs(d) > 44) sheet(d < 0); }, { passive: true });
+  }
+}
+// ------------------------------------------------------------------ turning pages by hand
+const has = (p) => Number.isInteger(p) && p >= 1 - (R.file.offset ?? 0) && pdfPage(p) >= 1 && pdfPage(p) <= R.pdf.numPages;
+const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+async function turn(dir, how = '') {
+  if (R.turning) return; const s = $('#sheetp'), slide = how === 'side' && !calm();
+  if (!has(R.page + dir)) { R.turns.back(); toast(dir > 0 ? 'This is the last page.' : 'This is the first page.'); return; }
+  R.turning = true;
+  try {
+    if (slide) { s.style.transition = 'transform .14s ease-in'; s.style.transform = `translateX(${-dir * 106}%)`; await wait(140); }
+    if (!s.isConnected) return;
+    show(R.page + dir, null, null, how === 'pull' && dir < 0);
+    if (slide) { s.style.transition = 'none'; s.style.transform = `translateX(${dir * 30}%)`; void s.offsetWidth; R.turns.back(); await wait(200); } else s.style.transform = '';
+  } finally { R.turning = false; }
+}
+function pullHint(dir, part = 0) {
+  const p = $('#pull'); if (!p) return; const to = R.page + dir;
+  if (!dir) { p.className = 'pull'; return; }
+  p.className = `pull on ${dir > 0 ? 'end' : 'top'} ${part >= 1 ? 'full' : ''}`; p.style.setProperty('--part', part);
+  p.innerHTML = has(to) ? `${icon(dir > 0 ? 'right' : 'left', 16)} Page ${to}` : dir > 0 ? 'Last page' : 'First page';
+}
+/** Says for a moment which page this is, when the bar with the page number is away. */
+function flash() { const f = $('#pflash'); if (!f || barsOut()) return; f.innerHTML = `Page ${R.page}`; f.classList.remove('on'); void f.offsetWidth; f.classList.add('on'); }
 function zoom(z) {
   const s = $('#pscroll'), fx = (s.scrollLeft + s.clientWidth / 2) / s.scrollWidth, fy = (s.scrollTop + s.clientHeight / 2) / s.scrollHeight;
   R.zoom = Math.min(4, Math.max(0.6, z)); size(); s.scrollLeft = fx * s.scrollWidth - s.clientWidth / 2; s.scrollTop = fy * s.scrollHeight - s.clientHeight / 2;
   clearTimeout(R.zt); R.zt = setTimeout(paint, 160);
 }
-function size() { const w = Math.max(260, $('#pscroll').clientWidth - (innerWidth <= 900 ? 12 : 32)) * R.zoom; const p = $('#sheetp'); p.style.width = `${w}px`; p.style.aspectRatio = String(R.aspect || 0.71); $('#zlabel').textContent = `${Math.round(R.zoom * 100)}%`; return w; }
+/** Zooms so that the spot under the fingers stays under them. */
+function zoomAt(z, fx, fy, x, y) {
+  const s = $('#pscroll'), p = $('#sheetp'); R.zoom = z < 1.07 ? 1 : Math.min(4, z); size(); steady();
+  s.scrollLeft = p.offsetLeft + fx * p.offsetWidth - x; s.scrollTop = p.offsetTop + fy * p.offsetHeight - y; steady(); clearTimeout(R.zt); R.zt = setTimeout(paint, 160);
+}
+function size() { const w = Math.max(260, $('#pscroll').clientWidth - (small() ? 12 : 32)) * R.zoom; $('#reader').classList.toggle('fits', R.zoom <= 1); $('#reader').style.setProperty('--pw', `${$('#pscroll').clientWidth}px`); const p = $('#sheetp'); p.style.width = `${w}px`; p.style.aspectRatio = String(R.aspect || 0.71); $('#zlabel').textContent = `${Math.round(R.zoom * 100)}%`; return w; }
 /** Draws the PDF page sharply for the current size. Overlays use fractions of the page and never have to move. */
 async function paint() {
   const id = ++R.paintId || (R.paintId = 1), w = size(), px = Math.min(3200, Math.round(w * Math.min(2, devicePixelRatio || 1)));
@@ -225,14 +276,15 @@ async function paint() {
 function fitted() { size(); const r = $('#sheetp').getBoundingClientRect(); R.ink.resize(r.width, r.height); $('#pload').hidden = true; }
 
 // ================================================================== one page
-export async function show(p, word = null, ex = null) {
-  if (!Number.isInteger(p) || p < 1 - (R.file.offset ?? 0) || pdfPage(p) > R.pdf.numPages || pdfPage(p) < 1) { const i = $('#pno'); if (i) i.value = R.page; return; }
+export async function show(p, word = null, ex = null, atEnd = false) {
+  if (!has(p)) { const i = $('#pno'); if (i) i.value = R.page; return; }
   const seq = ++R.seq; V.hush(); if (R.dirty) await save();
   if (seq !== R.seq) return;
-  R.page = p; R.sel = null; R.units = []; R.pg = null; R.open = null; hideTip(); V.load([]); // reading goes on by itself once the words of the new page are there
+  R.page = p; R.sel = null; R.units = []; R.pg = null; R.open = null; hideTip(); V.load([]); V.lines = null; // reading goes on by itself once the words of the new page are there
   local.set(`nw.page.${R.book}`, p); history.replaceState(null, '', `#/${route(R.book)}?p=${p}`);
   $('#pno').value = p; const part = B().parts.filter(([, a]) => a <= p).at(-1); $('#pch').value = part ? part[1] : B().parts[0][1];
-  $('#wlayer').innerHTML = ''; $('#flayer').innerHTML = ''; $('#pload').hidden = false; $('#pbody').innerHTML = loading('Reading this page…'); $('#exn').textContent = ''; $('#rsave').textContent = ''; $('#pscroll').scrollTop = 0; $('#pscroll').scrollLeft = 0;
+  $('#wlayer').innerHTML = ''; $('#flayer').innerHTML = ''; $('#pload').hidden = false; $('#pbody').innerHTML = loading('Reading this page…'); $('#exn').textContent = ''; $('#rsave').textContent = ''; $('#pscroll').scrollLeft = 0; $('#pscroll').scrollTop = atEnd ? $('#pscroll').scrollHeight : 0; steady(); flash();
+  for (const [q, n] of [['#fprev', p - 1], ['#fnext', p + 1]]) { const b = $(q); b.hidden = !has(n); b.innerHTML = n < p ? `${icon('left', 16)} Page ${n}` : `Page ${n} ${icon('right', 16)}`; }
   R.data = { ink: [], fields: {}, texts: [], ex: {}, fix: [] }; R.subs = []; R.doneAt = null; R.ink.set([]); doneButton();
   const saved = api('GET', `/api/books/${R.book}/${p}`).then(async (r) => {
     if (seq !== R.seq) return;
@@ -247,14 +299,17 @@ export async function show(p, word = null, ex = null) {
     await saved;
     if (seq !== R.seq) return;
     analyse(raw); voicePage();
-    if (word != null && R.pg.words[word]) select(R.units.findIndex((u) => u.w.includes(word)), true);
+    if (word != null && R.pg.words[word]) {
+      const id = R.units.findIndex((u) => u.w.includes(word)), quiet = small() && !look.list; select(id, !quiet);
+      if (quiet) setTimeout(() => { const w = $(`.w[data-w="${word}"]`); if (seq === R.seq && w && R.sel === id) tip(w); }, calm() ? 60 : 650); // after the page has moved there
+    }
     if (ex) { tab('ex'); openEx(ex); }
   } catch (e) {
     if (seq !== R.seq || e.message === 'cancelled') return;
     V.pause();
     $('#pbody').innerHTML = `<div class="note bad">The text of this page could not be read (${esc(e.message)}). You can still read, type and draw on it.</div><button class="btn soft small" id="again">Try again</button>`; $('#again').onclick = () => show(p);
   }
-  for (const n of [p + 1, p + 2]) if (pdfPage(n) <= R.pdf.numPages) { textOf(pdfPage(n), false).catch(() => {}); if (pack()) packPicture(pdfPage(n)).catch(() => {}); }
+  for (const n of [p + 1, p + 2, p - 1]) if (has(n)) { textOf(pdfPage(n), false).catch(() => {}); if (pack()) packPicture(pdfPage(n)).catch(() => {}); }
 }
 /** Words, sentences and exercises of the page, with the learner's own corrections of misread words. */
 function analyse(raw) {
@@ -263,7 +318,7 @@ function analyse(raw) {
   const list = (raw.extra && raw.extra.length ? mergePasses(raw.raw, raw.extra, L.known) : raw.raw).map((w) => { const f = fixes.find((x) => Math.abs(x.x - w.box.x) < 0.004 && Math.abs(x.y - w.box.y) < 0.004); return f ? { ...w, text: f.t, conf: 100, k: undefined } : w; });
   R.pg = buildPage({ raw: list, marks: raw.marks, tracks: raw.tracks, fields: raw.fields, known: L.known, aspect: raw.aspect });
   anchorFields(); units(); drawWords(); drawFields(); drawPanel();
-  if (V.items.length) { const i = V.i; voiceLines(); V.load(V.lines, i); } // a corrected word is read correctly at once
+  if (V.items.length) { const i = V.i; voiceLines(); V.load(V.lines, i); } else V.lines = null; // a corrected word is read correctly at once
 }
 function units() {
   const L = lexicon(); R.units = [];
@@ -301,8 +356,11 @@ function wireWords() {
     const a = ev.target.closest('[data-aud]');
     if (a) { audio(a.dataset.aud); return; }
     if (R.mode === 'type') { addText(ev); return; }
-    const w = ev.target.closest('.w'); if (w) { select(R.byWord.get(Number(w.dataset.w)), true); if (ev.pointerType === 'touch' || innerWidth <= 900) tip(w); } else { select(null); hideTip(); }
+    const w = ev.target.closest('.w');
+    if (w) { select(R.byWord.get(Number(w.dataset.w)), true); if (small() ? !sheetUp() : ev.pointerType === 'touch') tip(w); if (small()) hideBars(); } else emptySpot();
   });
+  $('#pscroll').addEventListener('click', (ev) => { if (ev.target === ev.currentTarget && R.mode === 'read') emptySpot(); });
+  $('#tip').addEventListener('click', tipClick);
   layer.addEventListener('keydown', (ev) => {
     if (!R.units.length || R.mode !== 'read') return;
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
@@ -314,11 +372,27 @@ function wireWords() {
   body.addEventListener('keydown', (ev) => { const e = ev.target.closest('[data-entry]'); if (e && ev.target === e && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); select(Number(e.dataset.entry), false); } });
   body.addEventListener('pointerover', (ev) => { const e = ev.target.closest('[data-entry]'); if (!e || ev.pointerType === 'touch') return; $$('.w.peek').forEach((x) => x.classList.remove('peek')); const u = R.units[Number(e.dataset.entry)]; if (u) u.w.forEach((i) => $(`.w[data-w="${i}"]`)?.classList.add('peek')); });
 }
+/** A tap beside the words first closes what is open; with nothing open it brings the bars and sends them away again. */
+function emptySpot() {
+  const open = !$('#tip').hidden && small(), up = small() && sheetUp(); select(null); hideTip();
+  if (up) sheet(false); else if (!open) { if (barsOut()) hideBars(); else showBars(); }
+}
+/** The buttons in the meaning beside a tapped word. */
+function tipClick(ev) {
+  const b = ev.target.closest('button'), u = R.units[R.sel]; if (!u || (b && b.dataset.say)) return;
+  if (b?.dataset.tip === 'save') { saveWord(u, u.printed, R.pg.sentences[u.s].text, `${B().name}, p. ${R.page}`); return; }
+  if (b?.dataset.tip === 'read') { hideTip(); readFrom(u.id); return; }
+  openList(u.id);
+}
+/** Opens the word list at one word. */
+function openList(id) { sheet(true); select(id, false); }
 function tip(el) {
   const u = R.units[R.byWord.get(Number(el.dataset.w))], t = $('#tip'); if (!u) return;
   $$('.w.hov').forEach((x) => x.classList.remove('hov')); u.w.forEach((i) => $(`.w[data-w="${i}"]`)?.classList.add('hov'));
-  t.className = `stamp-tip t-${tone(u.a)}`; t.innerHTML = tipHtml(u, u.printed); t.hidden = false;
-  const r = el.getBoundingClientRect(), b = t.getBoundingClientRect(); let y = r.top - b.height - 10; if (y < 60) y = r.bottom + 10;
+  const act = small() && R.byWord.get(Number(el.dataset.w)) === R.sel, keep = u.a && u.a.pos !== 'name' && u.a.pos !== 'num';
+  t.className = `stamp-tip t-${tone(u.a)} ${act ? 'act' : ''}`; t.setAttribute('role', act ? 'group' : 'tooltip'); t.hidden = false;
+  t.innerHTML = tipHtml(u, u.printed) + (act ? `<span class="tip-b"><button data-say="${esc(u.printed.replace(/ … /g, ' '))}" aria-label="Listen" title="Listen">${icon('vol', 19)}</button>${lineOf(u.id, true) >= 0 ? `<button data-tip="read" aria-label="Read aloud from here" title="Read aloud from here">${icon('play', 18)}</button>` : ''}${keep ? `<button data-tip="save" aria-label="Save to my cards" title="Save to my cards">${icon('plus', 19)}</button>` : ''}<button data-tip="list">More</button></span>` : '');
+  const r = el.getBoundingClientRect(), b = t.getBoundingClientRect(); let y = r.top - b.height - 10; if (y < covered() + 6) y = Math.min(r.bottom + 10, innerHeight - b.height - 8);
   t.style.left = `${Math.max(8, Math.min(innerWidth - b.width - 8, r.left + r.width / 2 - b.width / 2))}px`; t.style.top = `${y}px`;
 }
 function hideTip() { const t = $('#tip'); if (t) t.hidden = true; $$('.w.hov').forEach((x) => x.classList.remove('hov')); }
@@ -329,35 +403,39 @@ function select(id, fromPage, keyboard) {
   $$('.w.on').forEach((x) => x.classList.remove('on')); $$('.we.on, .sent.on').forEach((x) => x.classList.remove('on'));
   R.sel = id == null || id < 0 ? null : id;
   const u = R.units[R.sel]; hereButton(); if (!u) return;
-  if (R.tab !== 'words') { R.tab = 'words'; $$('[data-tab]').forEach((b) => { const on = b.dataset.tab === 'words'; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); }); drawPanel(); }
+  if (R.tab !== 'words') { R.tab = 'words'; tabs(); drawPanel(); }
   const boxes = u.w.map((i) => $(`.w[data-w="${i}"]`)).filter(Boolean); boxes.forEach((x) => x.classList.add('on'));
   const e = $(`[data-entry="${u.id}"]`), how = calm() ? 'auto' : 'smooth';
-  if (e) { e.classList.add('on'); e.closest('.sent')?.classList.add('on'); if (innerWidth <= 900 && fromPage) sheet(true); glide($('#pbody'), e.offsetTop - $('#pbody').offsetTop - $('#pbody').clientHeight * 0.28); }
-  if ((!fromPage || keyboard) && boxes[0]) { const s = $('#pscroll'), r = boxes[0].getBoundingClientRect(), q = s.getBoundingClientRect(); if (r.top < q.top + 40 || r.bottom > q.bottom - 60 || r.left < q.left || r.right > q.right) s.scrollTo({ top: s.scrollTop + r.top - q.top - q.height / 3, left: s.scrollLeft + r.left - q.left - q.width / 3, behavior: how }); }
+  if (e) { e.classList.add('on'); e.closest('.sent')?.classList.add('on'); if (small() && fromPage && look.list) sheet(true); glide($('#pbody'), e.offsetTop - $('#pbody').offsetTop - $('#pbody').clientHeight * 0.28); }
+  if ((!fromPage || keyboard || (small() && sheetUp())) && boxes[0]) { const s = $('#pscroll'), r = boxes[0].getBoundingClientRect(), q = s.getBoundingClientRect(); if (r.top < q.top + 40 || r.bottom > q.bottom - (small() && sheetUp() ? $('#rpanel').offsetHeight + 24 : 60) || r.left < q.left || r.right > q.right) s.scrollTo({ top: s.scrollTop + r.top - q.top - q.height * (small() && sheetUp() ? 0.16 : 1 / 3), left: s.scrollLeft + r.left - q.left - q.width / 3, behavior: how }); }
   if (keyboard && boxes[0]) { tip(boxes[0]); const l = $('#wlayer'); l.setAttribute('aria-label', `${u.printed}: ${u.a ? `${meant(u).en}; ${meant(u).bn}` : 'no entry yet'}`); }
 }
 
 // ================================================================== reading aloud
 const RATES = [[0.6, 'Very slow'], [0.8, 'Slow'], [1, 'Normal'], [1.2, 'Fast']];
-const V = new Reader({ state: voiceState, line: voiceLine, word: (i) => { $$('.w.now').forEach((x) => x.classList.remove('now')); $(`.w[data-w="${i}"]`)?.classList.add('now'); }, end: voiceEnd, error: (m) => toast(esc(m), 6000) });
+const V = new Reader({ state: voiceState, line: voiceLine, word: voiceWord, end: voiceEnd, error: (m) => toast(esc(m), 6000) });
 V.rate = RATES.some(([r]) => r === local.get('nw.rate', 1)) ? local.get('nw.rate', 1) : 1;
 document.addEventListener('nw:sound', () => V.pause());
 document.addEventListener('visibilitychange', () => { if (!document.hidden && V.state === 'play') awake(true); });
 function wireVoice() {
   germanVoices(); // the browser loads its voices when it is first asked
-  $('#vgo').onclick = () => { if (!R.pg) return; voiceLines(); if (!V.lines.length) { V.set('play'); voiceEnd(); return; } V.load(V.lines, Math.max(0, lineOf(R.sel))); V.play(); $('#vplay').focus({ preventScroll: true }); };
+  $('#vgo').onclick = () => { if (!R.pg) return; voiceLines(); if (!V.lines.length) { V.set('play'); voiceEnd(); return; } V.load(V.lines, Math.max(0, lineOf(R.sel))); V.play(); hideTip(); hideBars(); $('#vplay').focus({ preventScroll: true }); };
   $('#vplay').onclick = () => V.toggle(); $('#vx').onclick = () => { V.stop(); $('#vgo').focus({ preventScroll: true }); };
   $('#vprev').onclick = () => V.jump(V.i - 1); $('#vnext').onclick = () => { if (V.i + 1 < V.items.length) V.jump(V.i + 1); else show(R.page + 1); };
-  $('#vrate').onchange = (ev) => { V.speed(Number(ev.target.value)); local.set('nw.rate', V.rate); };
+  $('#vrate').onchange = (ev) => { V.speed(Number(ev.target.value)); $('#vrl').textContent = `${V.rate}×`; local.set('nw.rate', V.rate); };
   $('#vwho').onchange = (ev) => { local.set('nw.voice', { name: ev.target.value }); if (V.state === 'play') V.play(); };
-  $('#vhere').onclick = () => { const i = lineOf(R.sel); if (i >= 0) { V.jump(i); V.play(); } };
+  $('#vhere').onclick = () => readFrom(R.sel);
+  $('#duot').onclick = () => { if (R.duo != null) openList(R.duo); };
+  $('#duox').onclick = () => { setLook('two', false); drawDuo(); toast('The two lines are off. The settings wheel in the menu brings them back.', 4200); };
 }
+/** Starts, or goes on, at the sentence of a word. */
+function readFrom(sel) { if (!R.pg) return; voiceLines(); const i = lineOf(sel); if (i < 0) return; if (V.state === 'off' || !V.items.length) V.load(V.lines, i); else V.jump(i); if (V.state !== 'play') V.play(); hideBars(); }
 function voiceLines() { V.lines = script(R.pg, { book: R.book, page: R.page, aspect: R.raw.aspect }); }
-const lineOf = (sel) => { const u = R.units[sel]; return u && V.lines ? V.lines.findIndex((s) => s.words.includes(u.w[0])) : -1; };
+const lineOf = (sel, fresh) => { const u = R.units[sel]; if (fresh && !V.lines && R.pg) voiceLines(); return u && V.lines ? V.lines.findIndex((s) => s.words.includes(u.w[0])) : -1; };
 /** The words of a new page are known: go on reading there, or wait there if the learner had paused. */
 function voicePage() {
   if (V.state === 'off') return;
-  voiceLines(); if (V.lines.length) V.load(V.lines); else if (V.state === 'play') voiceEnd(); else $('#vpos').textContent = 'Nothing to read here';
+  voiceLines(); if (V.lines.length) V.load(V.lines); else if (V.state === 'play') voiceEnd(); else { $('#vpos').innerHTML = `<span class="sr">Page ${R.page}</span>–`; toast('There is no text to read on this page.'); }
 }
 function voiceEnd() {
   if (R.page === B().last || pdfPage(R.page + 1) > R.pdf.numPages) { V.pause(); V.place(0); toast('The last page is finished.'); return; }
@@ -365,24 +443,53 @@ function voiceEnd() {
 }
 function voiceState(s) {
   const b = $('#vplay'); if (!b) return;
-  $('#vgo').hidden = s !== 'off'; $('#vbar').hidden = s === 'off'; $('#reader').classList.toggle('aloud', s === 'play');
+  $('#vgo').hidden = s !== 'off'; $('#vbar').hidden = s === 'off'; $('#reader').classList.toggle('aloud', s === 'play'); $('#reader').classList.toggle('has-voice', s !== 'off');
   b.innerHTML = icon(s === 'play' ? 'pause' : 'play', 24); b.setAttribute('aria-label', s === 'play' ? 'Pause' : 'Go on reading'); b.title = s === 'play' ? 'Pause (space bar)' : 'Go on reading (space bar)';
   if (s === 'off') $$('.w.say, .w.now, .sent.saying').forEach((x) => x.classList.remove('say', 'now', 'saying'));
-  const all = germanVoices(), w = $('#vwho'); w.hidden = all.length < 2;
-  if (!w.hidden && w.options.length !== all.length) w.innerHTML = all.map((v) => `<option value="${esc(v.name)}" ${v === pickVoice() ? 'selected' : ''}>${esc(v.name.replace(/^Microsoft |\(.*\)|- German.*$| Online/g, '').trim() || v.name)}</option>`).join('');
-  awake(s === 'play'); hereButton();
+  const all = germanVoices(), w = $('#vwho'); $('#vwhob').hidden = all.length < 2;
+  if (all.length > 1 && w.options.length !== all.length) w.innerHTML = all.map((v) => `<option value="${esc(v.name)}" ${v === pickVoice() ? 'selected' : ''}>${esc(v.name.replace(/^Microsoft |\(.*\)|- German.*$| Online/g, '').trim() || v.name)}</option>`).join('');
+  awake(s === 'play'); hereButton(); drawDuo();
 }
 /** Marks the sentence that is being read, on the page and in the word list, and keeps it in view. */
 function voiceLine(i) {
   $$('.w.say, .w.now, .sent.saying').forEach((x) => x.classList.remove('say', 'now', 'saying'));
   const s = V.items[i], pos = $('#vpos'); if (!pos) return;
-  pos.innerHTML = s ? `<b>Page ${R.page}</b> <span class="muted">${i + 1} of ${V.items.length}</span>` : `<b>Page ${R.page}</b>`; hereButton(); if (!s) return;
+  pos.innerHTML = s ? `<span class="sr">Page ${R.page}, sentence ${i + 1} of </span><span aria-hidden="true">${i + 1}/</span>${V.items.length}` : `<span class="sr">Page ${R.page}</span>`; hereButton(); drawDuo(); if (!s) return;
   const on = s.words.map((k) => $(`.w[data-w="${k}"]`)).filter(Boolean); on.forEach((x) => x.classList.add('say')); if (!on.length) return;
-  const box = $('#pscroll'), q = box.getBoundingClientRect(), r = on[0].getBoundingClientRect(), up = innerWidth <= 900 && $('#rpanel').classList.contains('up'), foot = up ? q.height * 0.62 + 70 : innerWidth <= 900 ? 150 : 90;
+  const box = $('#pscroll'), q = box.getBoundingClientRect(), r = on[0].getBoundingClientRect(), bar = $('#voice').offsetHeight + 24, foot = bar + (!small() ? 16 : sheetUp() ? $('#rpanel').offsetHeight : $('#duo').offsetHeight);
   if (r.top < q.top + 30 || r.bottom > q.bottom - foot || r.left < q.left || r.left > q.right - 40) box.scrollTo({ top: box.scrollTop + r.top - q.top - (q.height - foot) * 0.25, left: R.zoom > 1 ? box.scrollLeft + r.left - q.left - 24 : 0, behavior: calm() ? 'auto' : 'smooth' });
   if (R.tab !== 'words' || !R.pg) return;
   const u = R.units[R.byWord.get(s.words.find((k) => R.byWord.has(k)))], e = u && $(`.sent[data-s="${u.s}"]`); if (!e) return;
   e.classList.add('saying'); if (R.sel == null) glide($('#pbody'), e.offsetTop - $('#pbody').offsetTop - 14); // a word the learner is looking at stays where it is
+}
+/** The word being said: marked on the page, explained in the two lines. */
+function voiceWord(i) {
+  const w = $(`.w[data-w="${i}"]`); if (w?.classList.contains('now')) return;
+  $$('.w.now').forEach((x) => x.classList.remove('now')); w?.classList.add('now');
+  let u = R.units[R.byWord?.get(i)]; if (!u) return;
+  const next = R.units[u.id + 1]; if (u.a?.pos === 'art' && next && next.s === u.s && next.a?.pos === 'noun') u = next; // "die" belongs to "Schwester"
+  duoWord(u);
+}
+/** One meaning instead of the whole entry: without the remarks in brackets, and only the first of several. */
+const plain = (t) => String(t || '').replace(/\s*[([][^)\]]*[)\]]/g, '').trim() || String(t || '');
+const brief = (t) => plain(t).split(/\s*[;,/]\s*/)[0] || plain(t);
+const mine = (u) => { const m = meant(u); return lang() === 'en' ? { code: 'en', text: m.en, more: '' } : { ...m.n, more: m.en }; };
+/** Two lines while reading aloud: the word being said, and the sentence. Without a translation of the sentence its words are explained one by one. */
+function drawDuo() {
+  const d = $('#duo'); if (!d) return; const s = V.items[V.i], on = look.two && V.state !== 'off' && !!s && !!R.pg;
+  d.hidden = !on; $('#reader').classList.toggle('has-duo', on); if (on) noHint(); if (!on) { R.duoKey = null; return; }
+  const key = `${R.book}${R.page}:${V.i}:${R.busyAI ? 1 : 0}`; if (R.duoKey === key) return; R.duoKey = key;
+  const list = R.units.filter((u) => u.w.some((i) => s.words.includes(i))), ai = list.length && R.ai[R.pg.sentences[list[0].s].text], l = lang();
+  $('#duo2').innerHTML = ai ? `<span class="duo-ai" lang="${l === 'bn' ? 'bn' : 'en'}">${esc(l === 'bn' ? ai.bn : ai.en)}</span>` : `<i>Word by word:</i> ${list.filter((u) => u.a?.pos !== 'art').map((u) => { const m = u.a && u.a.pos !== 'name' && u.a.pos !== 'num' ? mine(u) : { code: 'de', text: u.printed }; return `<span data-g="${u.id}" lang="${m.code}" dir="auto">${esc(brief(m.text))}</span>`; }).join(' · ')}`;
+  $('#duo2').scrollLeft = 0; $('#duo2').classList.toggle('is-ai', !!ai);
+  const first = list.find((u) => u.a && u.a.pos !== 'art') || list[0]; if (first) duoWord(first); else $('#duo1').innerHTML = `<b lang="de">${esc(s.text)}</b>`;
+}
+function duoWord(u) {
+  const d = $('#duo1'); R.duo = u.id; if (!d || $('#duo').hidden) return; const m = u.a && mine(u);
+  d.innerHTML = u.a ? `<b lang="de">${head(u.a)}</b> <span lang="${m.code}" dir="auto">${esc(plain(m.text))}</span>${m.more ? ` <em>${esc(plain(m.more))}</em>` : ''}` : `<b lang="de">${esc(u.printed)}</b> <em>no entry yet</em>`;
+  d.parentElement.parentElement.className = `duo t-${tone(u.a)}`;
+  const box = $('#duo2'); let on = null; $$('[data-g]', box).forEach((x) => { const y = Number(x.dataset.g) === u.id; x.classList.toggle('on', y); if (y) on = x; });
+  if (on) box.scrollTo({ left: on.offsetLeft - box.offsetLeft - (box.clientWidth - on.offsetWidth) / 2, behavior: calm() ? 'auto' : 'smooth' });
 }
 function hereButton() { const b = $('#vhere'); if (!b) return; const i = V.state === 'off' ? -1 : lineOf(R.sel); b.hidden = i < 0 || i === V.i; }
 /** Keeps the screen on while reading: phones go silent when they lock. */
@@ -439,7 +546,7 @@ async function translate(list) {
       part.forEach((s) => { if (r[s.i]) R.ai[s.text] = r[s.i]; });
       if (seq === R.seq) { const y = $('#pbody').scrollTop, sel = R.sel; units(); drawWords(); R.busyAI = true; drawPanel(); $('#pbody').scrollTop = y; if (sel != null) R.sel = null; const nb = $('#aiall'); if (nb && i + 6 < todo.length) { nb.disabled = true; nb.innerHTML = `<span class="spinner"></span> ${i + 6} of ${todo.length} sentences`; } }
     }
-  } catch (e) { toast(esc(e.message), 5000); } finally { R.busyAI = false; if (seq === R.seq) drawPanel(); }
+  } catch (e) { toast(esc(e.message), 5000); } finally { R.busyAI = false; if (seq === R.seq) { drawPanel(); drawDuo(); } }
 }
 
 // ================================================================== typing on the page
@@ -603,7 +710,7 @@ function save() {
   const b = R.book, p = R.page, data = R.data; R.dirty = false; clearTimeout(R.saveT);
   const label = (h) => { if (R.page === p && R.book === b && $('#rsave')) $('#rsave').innerHTML = h; };
   saving = saving.then(async () => {
-    try { const r = await api('PUT', `/api/books/${b}/${p}`, { data, rev: R.revs[`${b}:${p}`] || 0 }); R.revs[`${b}:${p}`] = r.rev; await idb.del('drafts', `${b}:${p}`).catch(() => {}); if (!R.dirty) label(`${icon('check', 13)} Saved`); } catch (e) {
+    try { const r = await api('PUT', `/api/books/${b}/${p}`, { data, rev: R.revs[`${b}:${p}`] || 0 }); R.revs[`${b}:${p}`] = r.rev; await idb.del('drafts', `${b}:${p}`).catch(() => {}); if (!R.dirty) { label(`${icon('check', 13)} Saved`); clearTimeout(R.savedT); R.savedT = setTimeout(() => { if (!R.dirty) label(''); }, 4000); } } catch (e) {
       if (e.status === 409) { label('<span style="color:var(--bad)">Changed on another device</span>'); toast('This page was changed on another device. <button class="link" data-reload>Load the newer version</button>', 8000); } else { R.dirty = true; label('<span style="color:var(--bad)">Not saved yet, will retry</span>'); clearTimeout(R.saveT); R.saveT = setTimeout(() => R.dirty && save(), 6000); }
     }
   });
@@ -618,8 +725,10 @@ async function finishPage() {
 const change = () => { location.hash = `#/${route(R.book)}?change=1&p=${R.page}`; };
 function options() {
   const old = $('.menu'); if (old) { old.remove(); return; }
-  const m = document.createElement('div'); m.className = 'menu card'; m.innerHTML = pack() ? `<b>${esc(R.file.name)}</b><span class="muted small">${R.pdf.numPages} pages, attached to your account</span><button data-o="clear">${icon('eraser', 15)} Clear my drawing on this page</button>` : `<b class="fname">${esc(R.file.name)}</b><span class="muted small">${mb(R.file.size)}, on this device only</span>
-    <button data-o="change">${icon('library', 15)} Change this PDF</button><button data-o="all">${icon('layers', 15)} Read all pages now</button><button data-o="shift">${icon('sync', 15)} Page numbers do not match</button><button data-o="clear">${icon('eraser', 15)} Clear my drawing on this page</button><button data-o="remove">${icon('x', 15)} Remove this PDF from the device</button><div class="small muted" id="allp"></div>`;
+  const m = document.createElement('div'); m.className = 'menu card'; m.innerHTML = (pack() ? `<b>${esc(R.file.name)}</b><span class="muted small">${R.pdf.numPages} pages, attached to your account</span><button data-o="clear">${icon('eraser', 15)} Clear my drawing on this page</button>` : `<b class="fname">${esc(R.file.name)}</b><span class="muted small">${mb(R.file.size)}, on this device only</span>
+    <button data-o="change">${icon('library', 15)} Change this PDF</button><button data-o="all">${icon('layers', 15)} Read all pages now</button><button data-o="shift">${icon('sync', 15)} Page numbers do not match</button><button data-o="clear">${icon('eraser', 15)} Clear my drawing on this page</button><button data-o="remove">${icon('x', 15)} Remove this PDF from the device</button><div class="small muted" id="allp"></div>`)
+    + `<fieldset class="mlook"><legend>While reading</legend>${[['hide', 'Hide the menus by themselves'], ...(small() ? [['list', 'Open the word list when I tap a word'], ['two', 'Two lines of meaning while reading aloud']] : [])].map(([k, t]) => `<label><input type="checkbox" data-look="${k}" ${look[k] ? 'checked' : ''}> <span>${t}</span></label>`).join('')}</fieldset>`;
+  m.onchange = (ev) => { const k = ev.target.dataset.look; if (k) { setLook(k, ev.target.checked); if (k === 'two') drawDuo(); } };
   $('.rtabs').append(m); const off = (ev) => { if (!m.contains(ev.target) && !ev.target.closest('#pmenu')) { m.remove(); document.removeEventListener('pointerdown', off); } }; setTimeout(() => document.addEventListener('pointerdown', off));
   m.onclick = async (ev) => {
     const o = ev.target.closest('[data-o]')?.dataset.o; if (!o) return;

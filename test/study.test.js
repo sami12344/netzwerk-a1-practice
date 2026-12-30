@@ -112,7 +112,8 @@ test('word meanings: every word gets the one meaning it has in its sentence', ()
   const noun = (article, noun, en, bn) => ({ id: noun, kind: 'noun', article, noun, de: `${article} ${noun}`, en, bn });
   const verb = (de, en, bn) => ({ id: de, kind: 'verb', de, en, bn });
   const L = createLexicon([noun('die', 'Karte', 'card; ticket; map; menu', 'কার্ড; টিকিট; মানচিত্র'), noun('der', 'Saft', 'juice; (medicine) syrup', 'জুস; সিরাপ'), noun('das', 'Glas', 'glass', 'গ্লাস'), noun('das', 'Butterbrot', 'sandwich', 'স্যান্ডউইচ'), { id: 'zu', kind: 'word', de: 'zu', en: 'to; (zu + adjective) too', bn: 'প্রতি; অতিরিক্ত' }, { id: 'nach', kind: 'word', de: 'nach', en: 'after; to; past', bn: 'পরে; দিকে' },
-    verb('finden, er findet, hat gefunden', 'to find; to think (have an opinion)', 'খুঁজে পাওয়া; মনে করা'), verb('an|sehen, er sieht an, hat angesehen', 'to look at', 'দেখা')]);
+    verb('finden, er findet, hat gefunden', 'to find; to think (have an opinion)', 'খুঁজে পাওয়া; মনে করা'), verb('an|sehen, er sieht an, hat angesehen', 'to look at', 'দেখা'),
+    { ...noun('die', 'Zahl', 'number', 'সংখ্যা'), plural: 'Zahlen' }, verb('zahlen, er zahlt, hat gezahlt', 'to pay', 'টাকা দেওয়া'), { ...noun('die', 'Frage', 'question', 'প্রশ্ন'), plural: 'Fragen' }, verb('fragen, er fragt, hat gefragt', 'to ask', 'জিজ্ঞেস করা')]);
   const say = (sentence, word) => { const t = sentence.split(' '), u = L.explain(t).find((x) => x.at.some((i) => t[i].replace(/[.,!?]/g, '') === word)); return !u?.a ? 'no entry' : `${(u.here || u.a).en} | ${(u.here || u.a).bn}`; };
   const cases = [
     ['Ich hätte gern ein Glas Wasser.', 'ein', /^a, an \|/], ['Der Kaffee kostet ein Euro zwanzig.', 'ein', /^one/],
@@ -122,6 +123,7 @@ test('word meanings: every word gets the one meaning it has in its sentence', ()
     ['Wie findest du den Film?', 'findest', /^to think/], ['Wo finde ich den Zucker?', 'finde', /^to find/],
     ['Nehmen Sie den Saft gegen Husten.', 'Saft', /syrup/], ['Ich trinke gern Saft und Wasser.', 'Saft', /^juice/],
     ['Sehen Sie die Bilder von Anna, Tom und Eva genau an.', 'an', /^to look at/], ['Isst du ein Butterbrot?', 'Butterbrot', /sandwich/],
+    ['Zahlen und Buchstaben', 'Zahlen', /^number/], ['Zahlen', 'Zahlen', /^number/], ['Zahlen Sie bar?', 'Zahlen', /^to pay/], ['Zahlen, bitte!', 'Zahlen', /^to pay/], ['Fragen zu Orten stellen', 'Fragen', /^question/], ['Fragen und antworten Sie.', 'Fragen', /^to ask/],
   ];
   const wrong = cases.map(([s, w, want]) => [w, s, say(s, w), want]).filter(([, , got, want]) => !want.test(got) || !/[\u0980-\u09ff]/.test(got)).map((x) => x.slice(0, 3).join(' :: '));
   assert.deepEqual(wrong, []);

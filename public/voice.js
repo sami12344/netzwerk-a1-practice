@@ -73,12 +73,12 @@ export function script(pg, { book, page, aspect }) {
  * on: { state(state), line(index), word(pageWord), end(), error(message) }
  */
 export class Reader {
-  constructor(on = {}, env = globalThis) { this.on = on; this.env = env; this.items = []; this.i = 0; this.p = 0; this.off = 0; this.state = 'off'; this.rate = 1; this.t = 0; }
+  constructor(on = {}, env = globalThis) { this.on = on; this.env = env; this.items = []; this.i = 0; this.p = 0; this.off = 0; this.state = 'off'; this.rate = 1; this.t = 0; this.pace = 72; }
   get item() { return this.items[this.i]; }
   set(s) { if (this.state !== s) { this.state = s; this.on.state?.(s); } }
   /** Silences whatever is being said. Everything that belonged to it is ignored from now on. */
   hush() {
-    this.t++; clearTimeout(this.wait); clearInterval(this.watch);
+    this.t++; clearTimeout(this.wait); clearInterval(this.watch); clearInterval(this.beat);
     if (this.a && !this.a.paused) this.a.pause();
     if (this.u) { this.u = null; this.quiet = Date.now(); try { this.env.speechSynthesis.cancel(); } catch { /* unsupported */ } }
   }
@@ -97,12 +97,17 @@ export class Reader {
     const v = this.env.pickVoice ? this.env.pickVoice() : pickVoice();
     if (v) this.own(part, v); else this.file(part);
   }
+  /** Voices that do not report their words: the place is worked out from the time that has passed. at() gives the letter reached, or -1. */
+  follow(part, at) {
+    const t = this.t; clearInterval(this.beat);
+    this.beat = setInterval(() => { if (t !== this.t) return; const k = at(); if (k < 0) return; const w = part.words.filter((x) => x.at <= k).at(-1); if (w) this.on.word?.(w.i); }, 120);
+  }
   own(part, v) {
-    const t = this.t, from = this.off, ss = this.env.speechSynthesis, u = new this.env.SpeechSynthesisUtterance(part.text.slice(from)); let begun = false, idle = 0;
+    const t = this.t, from = this.off, ss = this.env.speechSynthesis, u = new this.env.SpeechSynthesisUtterance(part.text.slice(from)); let begun = false, idle = 0, heard = false, since = 0;
     u.voice = v; u.lang = v.lang; u.rate = this.rate; this.u = u; // kept here, because Chrome forgets an utterance nobody holds and then never reports its end
-    u.onstart = () => { begun = true; };
-    u.onboundary = (e) => { if (t !== this.t || (e.name && e.name !== 'word')) return; begun = true; this.off = from + e.charIndex; const w = part.words.filter((x) => x.at <= this.off + 1).at(-1); if (w) this.on.word?.(w.i); };
-    u.onend = () => { if (t === this.t) { this.u = null; this.next(); } };
+    u.onstart = () => { begun = true; since = Date.now(); if (t === this.t) this.follow(part, () => { const ms = Date.now() - since; return heard || ms < 450 ? -1 : from + (ms * this.rate) / this.pace; }); };
+    u.onboundary = (e) => { if (t !== this.t || (e.name && e.name !== 'word')) return; begun = true; heard = true; this.off = from + e.charIndex; const w = part.words.filter((x) => x.at <= this.off + 1).at(-1); if (w) this.on.word?.(w.i); };
+    u.onend = () => { if (t !== this.t) return; const n = part.text.length - from; if (!heard && since && n > 25) this.pace = Math.min(160, Math.max(35, ((Date.now() - since) * this.rate) / n)); this.u = null; this.next(); };
     u.onerror = (e) => { if (t !== this.t) return; if (e.error === 'interrupted' || e.error === 'canceled') { this.u = null; this.pause(); } else { this.u = null; this.fail('The German voice of this device did not start. Press play to try again.'); } };
     const go = () => { if (t !== this.t) return; ss.resume?.(); ss.speak(u); };
     // a voice needs a moment after it was cut off, otherwise the next sentence is swallowed
@@ -117,6 +122,7 @@ export class Reader {
     if (this.src !== url) { this.src = url; a.src = url; }
     a.preservesPitch = true; a.defaultPlaybackRate = this.rate; a.playbackRate = this.rate;
     a.onended = () => { if (t === this.t) this.next(); };
+    this.follow(part, () => (a.duration > 0 ? (part.text.length * Math.max(0, a.currentTime - 0.1)) / Math.max(0.3, a.duration - 0.4) : -1));
     const bad = () => { if (t === this.t) { this.src = null; this.fail('The voice could not be loaded. Check the internet connection, then press play.'); } };
     a.onerror = bad; Promise.resolve(a.play()).catch((e) => { if (t !== this.t || e?.name === 'AbortError') return; if (e?.name === 'NotAllowedError') this.pause(); else bad(); });
   }
