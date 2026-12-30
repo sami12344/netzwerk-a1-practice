@@ -2,7 +2,10 @@
   "name": "netzwerk-a1-practice",
   "version": "1.0.0",
   "private": true,
-  "description": "Netzwerk neu A1 German–Bengali–English vocabulary practice with Google sign-in, tests and saved progress",
+  "description": "Free German A1 study site for learners with Netzwerk neu: word meanings beside the Kursbuch, checked Übungsbuch answers, 1,976 Glossar words in Bengali, English and more",
+  "keywords": ["german", "german-a1", "netzwerk-neu", "learn-german", "bengali", "vocabulary", "flashcards", "goethe-a1"],
+  "homepage": "https://netzwerk-a1-practice.vercel.app/",
+  "repository": { "type": "git", "url": "git+https://github.com/sami12344/netzwerk-a1-practice.git" },
   "type": "module",
   "main": "server/server.js",
   "engines": {
@@ -13,6 +16,7 @@
     "dev": "node --env-file-if-exists=.env server/server.js",
     "vendor": "node scripts/vendor.mjs",
     "pages": "node scripts/pages.mjs",
+    "indexnow": "node scripts/indexnow.mjs",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {

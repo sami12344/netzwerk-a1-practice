@@ -5,6 +5,7 @@
 <p align="center">
   <a href="https://netzwerk-a1-practice.vercel.app"><b>Open the live site</b></a> ·
   <a href="https://netzwerk-a1-practice.vercel.app/guide/">Grammar guides</a> ·
+  <a href="https://netzwerk-a1-practice.vercel.app/guide/goethe-a1-exam/">Goethe A1 exam</a> ·
   <a href="https://netzwerk-a1-practice.vercel.app/bn/">বাংলা</a> ·
   <a href="#run-it-locally">Run it locally</a> ·
   <a href="#contributing">Contribute</a>
@@ -30,8 +31,9 @@
 
 **Kursbuch**
 - The page looks as printed. Tap or hover a word for its meaning in that sentence; words that belong together (*stehe … auf*, *zum Beispiel*) are explained together.
-- The panel beside the page lists the words sentence by sentence and scrolls with you. One tap saves a word to your cards.
-- **Read aloud** (in both books): a German voice reads sentence by sentence, marks where it is and turns the pages by itself. Pause and go on at any time, change the speed, or start from any word you tap.
+- The panel beside the page lists the words sentence by sentence and scrolls with you. On a phone the meaning appears at the word itself, and the list opens only when you ask for it. One tap saves a word to your cards.
+- **Nothing in the way** (in both books): the menus slide away while you read, and a tap on an empty spot brings them back. Swipe to turn the page, pinch to enlarge it.
+- **Read aloud** (in both books): a German voice reads sentence by sentence, marks where it is and turns the pages by itself. Pause and go on at any time, change the speed, or start from any word you tap. On a phone two lines show the word being said and the sentence word by word.
 - Audio buttons sit beside the listening exercises.
 
 **Übungsbuch**
@@ -85,7 +87,7 @@ The word list is not part of the repository; [data/README.md](data/README.md) de
 | Frontend | Plain HTML, CSS and JavaScript modules, no framework |
 | Books | [PDF.js](https://mozilla.github.io/pdf.js/) and [Tesseract.js](https://tesseract.projectnaptha.com/), self-hosted; page analysis in `public/pagescan.js` and `layout.js`, reading aloud in `voice.js` |
 | Word meanings | `public/lexicon*.js`: finds the base form, separable verbs and compounds, then picks the meaning that fits the sentence |
-| Search pages | 12 grammar guides, a Bengali page, sitemap and structured data, generated from `content/` by `npm run pages` |
+| Search pages | 12 grammar guides, exam and study-plan pages in English and Bengali, a Bengali grammar page, sitemap and structured data, generated from `content/` by `npm run pages`. `npm run indexnow` announces them to Bing |
 | Shared rules | Test, grading, planning and timer rules are plain modules that are unit-tested outside the browser |
 | Backend | Express, deployed on Vercel as one function |
 | Database | PostgreSQL (Neon) in production, SQLite locally, behind one interface |
@@ -96,7 +98,7 @@ The word list is not part of the repository; [data/README.md](data/README.md) de
 api/index.js            Vercel entry point
 server/                 server.js (auth, tests, library), study.js (mistakes, cards, plan, focus), books.js (attached books), ai.js, store.js
 public/                 app.js and one module per section; engine, plan-engine, timer-core and grade hold the shared rules
-content/                texts of the guides, the Bengali page and the privacy page
+content/                texts of the guides, the exam and study pages, the Bengali pages and the privacy page
 scripts/pages.mjs       builds those pages, sitemap.xml and robots.txt into public/
 scripts/vendor.mjs      copies PDF.js and Tesseract.js into public/vendor
 scripts/build-dataset/  Python pipeline: glossary PDF to dataset, workbook and printable cards
@@ -142,7 +144,7 @@ npm test
 
 - Have native-speaker teachers review the AI-assisted meanings and notes
 - Better reading of handwriting-style fonts and upside-down solution texts in scans
-- Guide pages in Bengali and Hindi
+- The twelve guides in full in Bengali, and guide pages in Hindi
 
 ## Contributing
 

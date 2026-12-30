@@ -2,9 +2,16 @@
    The German flag stands for the three books, in its own order: black = Kursbuch, red = Übungsbuch, gold = Glossar.
    Everything else stays neutral. Colour on a word always means its article: der blue, die red, das green. */
 
+/* Fonts of the device in the width of ours, shown until ours have loaded: the text does not jump. */
+@font-face { font-family: 'Sofia Stand-in'; font-weight: 400 500; src: local('Arial'), local('Roboto'), local('Helvetica Neue'); size-adjust: 96.4%; unicode-range: U+0000-024F, U+1E00-1EFF, U+2000-206F, U+20A0-20BF, U+2190-21FF; }
+@font-face { font-family: 'Sofia Stand-in'; font-weight: 600 800; src: local('Arial Bold'), local('Arial-BoldMT'), local('Roboto Bold'), local('Roboto-Bold'), local('Helvetica Neue Bold'); size-adjust: 90.3%; unicode-range: U+0000-024F, U+1E00-1EFF, U+2000-206F, U+20A0-20BF, U+2190-21FF; }
+@font-face { font-family: 'Sofia Condensed Stand-in'; font-weight: 400 800; src: local('Arial Bold'), local('Arial-BoldMT'), local('Roboto Bold'), local('Roboto-Bold'), local('Helvetica Neue Bold'); size-adjust: 87.6%; unicode-range: U+0000-024F, U+1E00-1EFF, U+2000-206F, U+20A0-20BF, U+2190-21FF; }
+@font-face { font-family: 'Anek Stand-in'; font-weight: 400 500; src: local('Nirmala UI'), local('Noto Sans Bengali'); size-adjust: 90.4%; unicode-range: U+0964-0965, U+0980-09FF, U+200C-200D, U+25CC; }
+@font-face { font-family: 'Anek Stand-in'; font-weight: 600 800; src: local('Nirmala UI Bold'), local('NirmalaUI-Bold'), local('Noto Sans Bengali Bold'), local('NotoSansBengali-Bold'); size-adjust: 85.8%; unicode-range: U+0964-0965, U+0980-09FF, U+200C-200D, U+25CC; }
+
 :root {
-  --font: 'Sofia Sans', 'Anek Bangla', 'Segoe UI', system-ui, -apple-system, Roboto, 'Noto Sans', 'Noto Sans Bengali', 'Nirmala UI', 'Noto Sans Devanagari', 'Noto Naskh Arabic', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
-  --display: 'Sofia Sans Semi Condensed', 'Sofia Sans', 'Anek Bangla', 'Segoe UI', system-ui, sans-serif;
+  --font: 'Sofia Sans', 'Anek Bangla', 'Sofia Stand-in', 'Anek Stand-in', 'Segoe UI', system-ui, -apple-system, Roboto, 'Noto Sans', 'Noto Sans Bengali', 'Nirmala UI', 'Noto Sans Devanagari', 'Noto Naskh Arabic', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  --display: 'Sofia Sans Semi Condensed', 'Sofia Sans', 'Anek Bangla', 'Sofia Condensed Stand-in', 'Anek Stand-in', 'Segoe UI', system-ui, sans-serif;
   --flag-black: #1b1a18; --flag-red: #c8102e; --flag-gold: #ffc61a;
   --radius: 14px; --radius-sm: 10px; --ease: cubic-bezier(.2,.8,.2,1);
   --wrap: 1200px; --gut: clamp(16px, 4vw, 36px); --bar-h: 60px;
@@ -247,3 +254,5 @@ table.list { width: 100%; border-collapse: collapse; font-size: 16px; } table.li
 /* chapters and search share one line in the Glossar */
 .gl-tools { display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, 320px); gap: 10px 16px; align-items: start; } .gl-tools .search { margin-top: 3px; height: 46px; } .gl-tools .search input { min-height: 40px; padding-top: 0; padding-bottom: 0; } .set-group:first-child { margin-top: 0; }
 @media (max-width: 760px) { .gl-tools { grid-template-columns: 1fr; } .gl-tools .scroller { padding-bottom: 2px; } }
+.gd-list.two { grid-template-columns: 1fr 1fr; } .doc .steps { padding-left: 24px; } .doc .steps li { margin: 10px 0; } .doc h3 { margin: 24px 0 0; font-size: 23px; } .doc h3 + p { margin-top: 6px; } .doc:lang(bn) h1 { line-height: 1.16; } .doc:lang(bn) h2, .doc:lang(bn) h3 { line-height: 1.25; } .doc section { scroll-margin-top: 80px; }
+@media (max-width: 620px) { .gd-list.short { grid-template-columns: 1fr 1fr; } .gd-list.short a { padding: 10px 12px; } .gd-list.short b { font-size: 19px; } } @media (max-width: 560px) { .gd-list.two { grid-template-columns: 1fr; } }

@@ -430,13 +430,14 @@ describe('public pages', () => {
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), pub = path.join(root, 'public');
   const html = (f) => fs.readFileSync(path.join(pub, f), 'utf8');
   const guides = fs.readdirSync(path.join(pub, 'guide'), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => `guide/${d.name}/index.html`);
-  const all = ['index.html', 'bn/index.html', 'guide/index.html', 'privacy.html', ...guides];
+  const bengali = fs.readdirSync(path.join(pub, 'bn'), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => `bn/${d.name}/index.html`);
+  const all = ['index.html', 'bn/index.html', 'guide/index.html', 'privacy.html', ...guides, ...bengali];
   test('the generated pages match content/ (npm run pages)', () => {
     const r = spawnSync(process.execPath, [path.join(root, 'scripts/pages.mjs'), '--check'], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
   });
   test('each page has one headline, its own title, a description, a canonical address and valid structured data', () => {
-    assert.equal(guides.length, 12);
+    assert.equal(guides.length, 14); assert.equal(bengali.length, 3);
     const titles = new Set(), site = 'https://netzwerk-a1-practice.vercel.app', map = html('sitemap.xml');
     for (const f of all) {
       const t = html(f), title = t.match(/<title>([^<]+)/)[1], url = `${site}/${f === 'privacy.html' ? f : f.replace(/index\.html$/, '')}`;
@@ -447,7 +448,22 @@ describe('public pages', () => {
       assert.ok(map.includes(`<loc>${url}</loc>`), `${f}: sitemap`);
       for (const [, json] of t.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)) assert.equal(JSON.parse(json)['@context'], 'https://schema.org');
     }
-    assert.equal(titles.size, all.length);
+    assert.equal(titles.size, all.length); assert.equal((map.match(/<loc>/g) || []).length, all.length, 'nothing else in the sitemap');
+  });
+  test('a page and its translation name each other, and links inside a page have a target', () => {
+    const langs = (f) => Object.fromEntries([...html(f).matchAll(/hreflang="(en|bn|x-default)" href="https:\/\/[^/]+([^"]*)"/g)].map((m) => [m[1], m[2]]));
+    let pairs = 0;
+    for (const f of all) {
+      const l = langs(f), own = f === 'privacy.html' ? '/privacy.html' : `/${f.replace(/index\.html$/, '')}`; if (!l.en) continue; pairs++;
+      assert.equal(l[html(f).match(/<html lang="(\w+)"/)[1]], own, f); assert.equal(l['x-default'], l.en);
+      for (const k of ['en', 'bn']) assert.deepEqual(langs(`${l[k].slice(1)}index.html`), l, `${f} and ${l[k]}`);
+    }
+    assert.equal(pairs, 8);
+    for (const f of all.filter((x) => x !== 'index.html')) for (const [, id] of html(f).matchAll(/href="#([^"]+)"/g)) assert.ok(html(f).includes(`id="${id}"`), `${f}: #${id}`);
+  });
+  test('the IndexNow key file belongs to the script', () => {
+    const key = fs.readFileSync(path.join(root, 'scripts/indexnow.mjs'), 'utf8').match(/KEY = '([0-9a-f]{32})'/)[1];
+    assert.equal(html(`${key}.txt`).trim(), key);
   });
   test('on Vercel, addresses without a file reach the server, which answers 404', () => {
     const v = JSON.parse(fs.readFileSync(path.join(root, 'vercel.json'), 'utf8'));
