@@ -179,3 +179,6 @@ body.imm.pinned .pscroll, body.imm.tools .pscroll { padding-top: calc(var(--ct) 
 @media (max-width: 900px) and (max-height: 520px) { .rpanel.up ~ .voice { left: auto; right: 8px; transform: none; } .rpanel.up ~ .voice .vbar > :not(.vplay) { display: none; } .rpanel.up ~ .voice .vbar { padding: 0 3px; } }
 /* the focus timer makes room for the row of buttons */
 @media (min-width: 901px) { body:has(.reader.has-voice) .tm.c-br, body:has(.reader.has-voice) .tm.c-bl { bottom: 86px; } }
+/* short messages stay above the read-aloud buttons and the two lines */
+body.imm .toast { bottom: calc(var(--cb, 0px) + 80px + env(safe-area-inset-bottom)); }
+@media (max-width: 900px) { body.imm:has(.reader.has-duo) .toast { bottom: calc(var(--cb, 0px) + 166px + env(safe-area-inset-bottom)); } body.imm.sheet-up .toast { bottom: calc(20px + env(safe-area-inset-bottom)); } }

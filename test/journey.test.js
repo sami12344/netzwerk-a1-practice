@@ -422,7 +422,8 @@ describe('attached books', () => {
   }
   test('unknown addresses answer with a real 404 page', async () => {
     const { srv, url } = await startServer({ store: openSqliteStore(':memory:'), booksDir: null });
-    try { assert.equal((await fetch(`${url}/no-such-page`)).status, 404); assert.equal((await fetch(`${url}/`)).status, 200); assert.equal((await fetch(`${url}/robots.txt`)).status, 200); assert.equal((await fetch(`${url}/sitemap.xml`)).status, 200); } finally { srv.close(); }
+    try { assert.equal((await fetch(`${url}/no-such-page`)).status, 404); assert.equal((await fetch(`${url}/`)).status, 200); assert.equal((await fetch(`${url}/robots.txt`)).status, 200); assert.equal((await fetch(`${url}/sitemap.xml`)).status, 200);
+      const proof = 'googled47acba4c1721239.html'; assert.equal((await (await fetch(`${url}/${proof}`)).text()).trim(), `google-site-verification: ${proof}`, 'Search Console needs this file to stay in place'); } finally { srv.close(); }
   });
 });
 
