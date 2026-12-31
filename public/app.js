@@ -49,7 +49,7 @@ const I = {
   vol: '<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>',
   flame: '<path d="M12 22c4 0 7-2.7 7-7 0-3.5-2.2-5.6-4-7.5-.4 2-1.4 3.2-2.6 3.7C12.8 8.6 12 5.4 9.5 2.5 9.3 6 5 8.6 5 14.5 5 19 8 22 12 22z"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
-  left: '<path d="M15 18l-6-6 6-6"/>',
+  up: '<path d="M6 15l6-6 6 6"/>', down: '<path d="M6 9l6 6 6-6"/>', left: '<path d="M15 18l-6-6 6-6"/>',
   right: '<path d="M9 18l6-6-6-6"/>',
   download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
@@ -88,7 +88,7 @@ async function api(method, url, body) {
   });
   let data = null;
   try { data = await res.json(); } catch { /* empty body */ }
-  if (!res.ok) { const err = new Error((data && data.error) || res.statusText); err.status = res.status; throw err; }
+  if (!res.ok) { const err = new Error((data && data.error) || res.statusText); err.status = res.status; err.until = data?.until; throw err; }
   return data;
 }
 async function ensureDash(force = false) {
@@ -1246,10 +1246,12 @@ async function renderAdmin() {
     <form class="card" id="oread"><h2 class="h-sm">Readers</h2><p class="muted">Google addresses that may open the attached books, one per line. Everybody else can open their own PDF.</p>
       <textarea id="rlist" rows="4" spellcheck="false" autocapitalize="off" aria-label="Reader addresses">${esc(b.readers.join('\n'))}</textarea>${b.fixed.length ? `<p class="small muted">Set on the server as well: ${b.fixed.map(esc).join(', ')}</p>` : ''}
       <div class="row" style="margin-top:10px"><button class="btn">Save readers</button><span id="rmsg" role="status" class="muted"></span></div></form>
+    <div class="card" id="oai"></div>
     <div class="card"><h2 class="h-sm">Glossar data</h2><p class="muted">${app.vocab ? `${app.vocab.length.toLocaleString()} entries are loaded.` : 'No vocabulary loaded yet.'} Upload <code>data/vocab.json</code> to replace them. Learners keep their progress.</p>
       <div class="row"><input type="file" id="vfile" accept=".json,application/json" aria-label="vocab.json"><button class="btn" id="vup">Upload</button></div><div id="vmsg" style="margin-top:10px"></div>
       ${cover ? `<details class="custom"><summary>Meaning languages</summary><table class="list">${cover}</table></details>` : ''}</div>`;
   $('#bdir').onchange = (ev) => uploadBooks([...ev.target.files], b.books);
+  import('./aisetup.js').then((m) => m.drawAI($('#oai'), b.books));
   $$('[data-rmbook]').forEach((x) => { x.onclick = async () => { const k = x.dataset.rmbook; if (!confirm(`Remove the attached ${NAMES[k]} from the site? Notes and answers of all learners stay. You can upload it again.`)) return; await api('DELETE', `/api/admin/books/${k}`); app.books = null; renderAdmin(); }; });
   $('#oread').onsubmit = async (ev) => { ev.preventDefault(); const m = $('#rmsg'); try { const r = await api('PUT', '/api/admin/books/readers', { emails: $('#rlist').value.split(/[\s,;]+/).filter(Boolean) }); m.textContent = r.readers.length ? `Saved: ${r.readers.length} reader${r.readers.length === 1 ? '' : 's'}.` : 'Saved. Only you can open the books.'; } catch (e) { m.innerHTML = `<span style="color:var(--bad)">${esc(e.message)}</span>`; } };
   $('#vup').onclick = async () => {

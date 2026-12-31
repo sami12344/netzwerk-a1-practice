@@ -1,5 +1,6 @@
 // Routes for the study features: card status, permanent mistake log, books, listening, plan, calendar and focus time.
 // Every query is limited to the signed-in learner. Writes use ids made by the browser, so a repeated request never creates a duplicate.
+import crypto from 'node:crypto';
 import { createAI } from './ai.js';
 import { evaluate, headword } from '../public/engine.js';
 import { chapterOfPage, BOOKS } from '../public/layout.js';
@@ -8,8 +9,8 @@ const SKILL = { article: 'article', german: 'german', 'type-german': 'german', '
 const cut = (s, n) => String(s ?? '').slice(0, n);
 const goodId = (s) => /^[\w:.\-]{1,120}$/.test(String(s || ''));
 
-export function studyRoutes(app, { store, requireUser, requireVocab, wrap, now, env, getVocab, aiClient }) {
-  const ai = createAI({ env, store, now, client: aiClient });
+export function studyRoutes(app, { store, requireUser, requireVocab, wrap, now, env, getVocab, books, isAdmin, aiClient, aiFetch, clock }) {
+  const ai = createAI({ env, store, now, client: aiClient, fetch: aiFetch, clock });
   const fail = (res, code, error) => res.status(code).json({ error });
   const json = (s, d) => { try { return JSON.parse(s); } catch { return d; } };
 
@@ -194,12 +195,30 @@ export function studyRoutes(app, { store, requireUser, requireVocab, wrap, now, 
   }));
 
   // ---------------------------------------------------------------- AI
-  const send = (res, p) => p.then((r) => res.json(r)).catch((e) => { if (e.expose) return res.status(e.status).json({ error: e.message, ai: true }); throw e; });
-  app.get('/api/ai', requireUser, (req, res) => res.json({ enabled: ai.enabled, limits: ai.limits }));
-  app.post('/api/ai/explain', requireUser, wrap((req, res) => send(res, ai.explain(req.user.id, Array.isArray(req.body.sentences) ? req.body.sentences : []))));
-  app.post('/api/ai/grade', requireUser, wrap((req, res) => send(res, ai.grade(req.user.id, req.body || {}))));
-  app.post('/api/ai/read', requireUser, wrap((req, res) => send(res, ai.read(req.user.id, req.body.image))));
-  app.post('/api/ai/hint', requireUser, wrap((req, res) => send(res, ai.hint(req.user.id, req.body || {}))));
+  const send = (res, p) => p.then((r) => res.json(r)).catch((e) => { if (e.expose) return res.status(e.status).json({ error: e.message, ai: true, until: e.until }); throw e; });
+  const who = async (req) => ({ id: req.user.id, trusted: await books.trusted(req.user), country: req.headers['x-vercel-ip-country'] });
+  /** The page a request is about. An attached page is read on the server, so nobody can change what other readers see; a learner's own PDF is sent along and kept for them alone. */
+  async function pageOf(req, need = true) {
+    const b = req.body || {}, page = Number(b.page), book = BOOKS[b.book];
+    if (!book || !Number.isInteger(page) || page < -20 || page > 400) return null;
+    const name = `${book.name}, page ${page}`;
+    if (b.own) { const m = /^data:image\/(webp|jpeg|png);base64,([A-Za-z0-9+/=]{1,3000000})$/.exec(String(b.image || '')); return { name, where: `u${req.user.id}:${crypto.createHash('sha256').update(String(b.own)).digest('hex').slice(0, 16)}:${page}`, text: cut(b.text, 8000), image: m && { image: { type: `image/${m[1]}`, data: m[2] } } }; }
+    if (!await books.mayRead(req.user)) return null;
+    const p = need && await books.page(b.book, page); if (need && !p) return null;
+    return { name, where: `${b.book}:${page}`, ...(p || {}) };
+  }
+  const aboutPage = (fn, need) => wrap(async (req, res) => { const p = await pageOf(req, need); if (!p) return fail(res, 404, 'This page is not available for the AI.'); const w = await who(req); if (req.body.redo || req.body.prepare) { if (!isAdmin(req.user)) return fail(res, 403, 'Only the site owner can do this.'); w.preparing = true; } await send(res, fn(w, p, req.body)); });
+  app.get('/api/ai', requireUser, wrap(async (req, res) => res.json(ai.status(await who(req)))));
+  app.post('/api/ai/test', requireUser, wrap(async (req, res) => (isAdmin(req.user) ? send(res, ai.test(await who(req))) : fail(res, 403, 'Only the site owner can do this.'))));
+  app.post('/api/ai/saved', requireUser, aboutPage((w, p) => ai.savedPage(p.where), false));
+  app.post('/api/ai/page', requireUser, aboutPage((w, p, b) => ai.explainPage(w, p.where, { ...p, redo: !!b.redo })));
+  app.post('/api/ai/exercises', requireUser, aboutPage((w, p, b) => ai.explainExercises(w, p.where, { ...p, list: b.list, redo: !!b.redo })));
+  app.post('/api/ai/chat', requireUser, aboutPage((w, p, b) => ai.chat(w, { ...p, question: b.question, about: b.about, history: b.history, lang: b.lang })));
+  app.get('/api/ai/ready', requireUser, wrap(async (req, res) => (isAdmin(req.user) ? res.json(await ai.readyPages()) : fail(res, 403, 'Only the site owner can see this.'))));
+  app.post('/api/ai/explain', requireUser, wrap(async (req, res) => send(res, ai.explain(await who(req), Array.isArray(req.body.sentences) ? req.body.sentences : []))));
+  app.post('/api/ai/grade', requireUser, wrap(async (req, res) => send(res, ai.grade(await who(req), req.body || {}))));
+  app.post('/api/ai/read', requireUser, wrap(async (req, res) => send(res, ai.read(await who(req), req.body.image))));
+  app.post('/api/ai/hint', requireUser, wrap(async (req, res) => send(res, ai.hint(await who(req), req.body || {}))));
 
   // ---------------------------------------------------------------- listening: which recording belongs to which exercise
   app.get('/api/listening', requireUser, wrap(async (req, res) => res.json((await store.all('SELECT id, data, updated_at FROM listening WHERE user_id = ? ORDER BY id', req.user.id)).map((r) => ({ id: r.id, ...json(r.data, {}), updatedAt: r.updated_at })))));

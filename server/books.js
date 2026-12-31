@@ -17,7 +17,9 @@ export function bookFiles(app, { store, requireUser, isAdmin, wrap, now, env, di
   const split = (s) => [...new Set(String(s || '').split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
   const fixed = split(env.BOOK_READERS);
   const readers = async () => split(await store.getSetting('book_readers'));
-  const mayRead = async (u) => isAdmin(u) || (localTest && String(u.google_sub || u.sub || '').startsWith('dev:')) || (!!u.email && [...fixed, ...await readers()].includes(String(u.email).toLowerCase()));
+  /** The owner and the readers the owner has added. */
+  const trusted = async (u) => isAdmin(u) || (!!u.email && [...fixed, ...await readers()].includes(String(u.email).toLowerCase()));
+  const mayRead = async (u) => (localTest && String(u.google_sub || u.sub || '').startsWith('dev:')) || trusted(u);
   const owner = (req, res, next) => (isAdmin(req.user) ? next() : fail(res, 403, 'Only the site owner can do this.'));
   /** Pages of a book that are complete (picture and words), and a version that changes with every upload. */
   const onDisk = (book) => { const d = dir && path.join(dir, book); return d && fs.existsSync(d) ? fs.readdirSync(d).filter((n) => NAME.test(n)).map((name) => { const f = fs.statSync(path.join(d, name)); return { name, size: f.size, updated_at: f.mtime.toISOString() }; }) : []; };
@@ -27,6 +29,11 @@ export function bookFiles(app, { store, requireUser, isAdmin, wrap, now, env, di
     const pages = [...have].filter((n) => n.endsWith('.webp') && have.has(n.replace('.webp', '.json'))).length;
     return { pages, files: rows.length, bytes: rows.reduce((n, r) => n + Number(r.size), 0), version: rows.reduce((v, r) => (r.updated_at > v ? r.updated_at : v), '').replace(/\D/g, '') };
   }
+
+  const fileOf = async (book, name) => {
+    const f = await store.getBookFile(book, name); if (f || !dir) return f;
+    const file = path.join(dir, book, name); return fs.existsSync(file) ? { data: fs.readFileSync(file) } : null;
+  };
 
   // which books open by themselves for this learner
   app.get('/api/books', requireUser, wrap(async (req, res) => {
@@ -38,8 +45,7 @@ export function bookFiles(app, { store, requireUser, isAdmin, wrap, now, env, di
     const m = NAME.exec(req.params.name);
     if (!BOOKS[req.params.book] || !m) return fail(res, 404, 'Unknown page.');
     if (!await mayRead(req.user)) return fail(res, 403, 'This book is not attached to your account. Open your own copy instead.');
-    let f = await store.getBookFile(req.params.book, req.params.name);
-    if (!f && dir) { const file = path.join(dir, req.params.book, req.params.name); if (fs.existsSync(file)) f = { data: fs.readFileSync(file) }; }
+    const f = await fileOf(req.params.book, req.params.name);
     if (!f) return fail(res, 404, 'This page has not been uploaded yet.');
     res.setHeader('Content-Type', MIME[m[2]]);
     res.setHeader('Cache-Control', req.query.v ? 'private, max-age=31536000, immutable' : 'private, no-cache');
@@ -71,6 +77,15 @@ export function bookFiles(app, { store, requireUser, isAdmin, wrap, now, env, di
     if (!BOOKS[req.params.book]) return fail(res, 404, 'Unknown book.');
     res.json({ deleted: await store.deleteBook(req.params.book) });
   }));
+
+  return { mayRead, trusted,
+    /** Picture and text of one attached page, for the AI. page is the printed page number. */
+    async page(book, page) {
+      const n = String(page + BOOKS[book].offset).padStart(3, '0'), [pic, words] = await Promise.all([fileOf(book, `${n}.webp`), fileOf(book, `${n}.json`)]);
+      if (!pic || !words) return null;
+      const lines = new Map(); for (const [text, line] of JSON.parse(Buffer.from(words.data).toString('utf8')).words) lines.set(line, `${lines.has(line) ? `${lines.get(line)} ` : ''}${text}`);
+      return { image: { image: { type: 'image/webp', data: Buffer.from(pic.data).toString('base64') } }, text: [...lines.values()].join('\n') };
+    } };
 }
 export function validPage(buf) {
   try { const p = JSON.parse(buf.toString('utf8')); return Array.isArray(p.words) && Array.isArray(p.fields) && p.aspect > 0.3 && p.aspect < 3; } catch { return false; }

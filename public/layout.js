@@ -160,6 +160,32 @@ export function normaliseMarks(marks) {
   return out;
 }
 
+const TASK = /\bSie\b|^(?:Was|Wer|Wie|Wo|Woher|Wann|Welche\w*)\b[^?]*\?|^(?:Und Sie|Und du)\b/;
+/** Marks the colour search missed, found in the text: "5 a Und Sie? Machen Sie …" at the left edge, in the right order with the marks around it. */
+export function moreMarks(marks, words) {
+  const all = marks.map((m) => ({ ...m })), xs = all.filter((m) => m.conf == null || m.conf > 60).map((m) => m.x), lines = new Map(), found = [];
+  if (!xs.length) return all;
+  const lo = Math.min(...xs) - 0.03, hi = Math.max(...xs) + 0.03;
+  for (const w of words) { if (!lines.has(w.line)) lines.set(w.line, []); lines.get(w.line).push(w); }
+  const rest = (l, i) => l.slice(i, i + 14).map((w) => w.text).join(' ');
+  for (const l of lines.values()) {
+    const i = l.findIndex((w) => /^[A-ZÄÖÜ][a-zäöüß]/.test(w.text)); if (i < 0 || i > 4 || !TASK.test(rest(l, i))) continue;
+    const head = l.slice(Math.max(0, i - 2), i), t = head.map((w) => w.text), m = /(?:^|\s)(\d{1,2})\s?([a-h])?$|(?:^|\s)([a-h])$/.exec(t.join(' ')); if (!m) continue;
+    const at = head[m[1] && m[2] && /^[a-h]$/.test(t.at(-1)) ? head.length - 2 : head.length - 1]; if (at.box.x < lo || at.box.x > hi || all.some((q) => Math.abs(q.y - at.box.y) < 0.018)) continue;
+    found.push({ num: m[1] ? Number(m[1]) : null, letter: m[2] || m[3] || '', x: at.box.x, y: at.box.y, h: at.box.h, conf: 70 });
+  }
+  for (const f of found.filter((q) => q.num != null).sort((a, b) => a.y - b.y)) {
+    const near = all.filter((q) => q.num != null).sort((a, b) => a.y - b.y), before = near.filter((q) => q.y < f.y).at(-1), after = near.find((q) => q.y > f.y);
+    if ((!before || (f.num >= before.num && f.num <= before.num + 2 && (f.num > before.num || f.letter > before.letter))) && (!after || (f.num <= after.num && f.num >= after.num - 3)) && (before || after)) all.push(f);
+  }
+  all.sort((a, b) => a.y - b.y);
+  for (const f of found.filter((q) => q.num == null).sort((a, b) => a.y - b.y)) { const i = all.filter((q) => q.y < f.y).length, b = all[i - 1], a = all[i]; if (b && b.letter && f.letter.charCodeAt(0) - b.letter.charCodeAt(0) === 1 && (!a || a.num != null || a.letter > f.letter)) all.splice(i, 0, f); }
+  // a clear "a" or "b" after "4c", with a task beside it: the number 5 itself was missed
+  let num = null, last = '';
+  for (const m of all) { if (m.num != null) num = m.num; else if (num != null && last && m.letter <= last && m.letter <= 'b' && m.conf >= 85 && [...lines.values()].some((l) => { const i = l.findIndex((w) => w.box.x > m.x + 0.01 && /^[A-ZÄÖÜ][a-zäöüß]/.test(w.text)); return i >= 0 && Math.abs(l[i].box.y - m.y) < 0.014 && l[i].box.x < m.x + 0.09 && TASK.test(rest(l, i)); })) { num += 1; m.num = num; } last = m.letter; }
+  return all;
+}
+
 const KIND_RULES = [
   ['listen-choice', /h[öo]r\w*.*(kreuz|richtig|falsch|w[äa]hl)/i], ['choice', /kreuz|richtig oder falsch|markier|w[äa]hlen sie\b.*richtig|welche.*passt/i],
   ['match', /ordnen sie.*zu|verbinden sie|was passt|was geh[öo]rt zusammen|zuordnen/i], ['order', /reihenfolge|nummerieren|sortieren|ordnen sie/i],
@@ -168,10 +194,13 @@ const KIND_RULES = [
 ];
 export function exerciseKind(text) { return (KIND_RULES.find(([, re]) => re.test(text)) || ['open'])[0]; }
 
+/** The instruction without its number and without what the scan made of the small symbols in front of it. */
+const title = (t) => t.replace(/^((?:(?![A-ZÄÖÜ„][a-zäöüß])\S{1,7}\s+){1,4})(?=[„A-ZÄÖÜ][a-zäöüß])/, (all, p) => (/[\d#&()|]|^[a-h]\s/.test(p) ? '' : all));
+
 /** The whole page as data. */
 export function buildPage({ raw, marks = [], tracks = [], fields = [], known, aspect }) {
   const words = cleanWords(raw, known);
-  const m = normaliseMarks(marks);
+  const m = normaliseMarks(moreMarks(marks, raw));
   const at = (y) => { let k = -1; m.forEach((x, i) => { if (y >= x.y - 0.008) k = i; }); return k; };
   const chains = paragraphs(words, aspect);
   const sents = [];
@@ -199,7 +228,7 @@ export function buildPage({ raw, marks = [], tracks = [], fields = [], known, as
   const exercises = m.map((x, i) => {
     const y0 = Math.max(0, x.y - 0.006), y1 = m[i + 1] ? m[i + 1].y - 0.006 : 0.955;
     const own = sents.filter((s) => s.ex === i), head = own.filter((s) => Math.abs(s.y - x.y) < 0.03 && s.x < 0.6).map((s) => s.text).join(' ') || (own[0] ? own[0].text : '');
-    return { id: x.id, num: x.num, letter: x.letter, x: x.x, y0, y1, title: head.replace(/^(?:\d{1,2}\s?[a-h]?|[a-h])\s+(?=[A-ZÄÖÜ„])/, '').slice(0, 240), kind: exerciseKind(head),
+    return { id: x.id, num: x.num, letter: x.letter, x: x.x, y: x.y, h: x.h || 0.012, y0, y1, title: title(head).slice(0, 240), kind: exerciseKind(head),
       tracks: tracks.filter((t) => t.y >= y0 - 0.02 && t.y < y1 - 0.004).map((t) => ({ track: t.track, cd: t.cd, from: t.from, to: t.to, x: t.x, y: t.y })),
       fields: answer.map((f, k) => ({ ...f, k })).filter((f) => f.y + f.h / 2 >= y0 && f.y + f.h / 2 < y1).map((f) => f.k) };
   });

@@ -35,7 +35,7 @@ export const steady = () => { from = $('#pscroll')?.scrollTop || 0; };
 /** Typing and drawing need the page tools all the time; only the menus of the site go away. */
 export function workMode(yes) { body.toggle('tools', yes); if (!on) return; if (yes) { clearTimeout(timer); if (look.hide) body.add('quiet'); } else showBars(); }
 export function startBars() {
-  on = true; over = false; body.add('imm'); body.toggle('pinned', !look.hide); body.remove('tools', 'sheet-up');
+  on = true; over = false; body.add('imm'); body.toggle('pinned', !look.hide); body.remove('tools', 'sheet-up', 'sheet-tall');
   const s = $('#pscroll'); s.addEventListener('scroll', () => { if (barsOut() && Math.abs(s.scrollTop - from) > 30 && !busy()) hideBars(); }, { passive: true });
   if (size) size.disconnect(); size = new ResizeObserver(() => { const h = $('.rbar')?.offsetHeight; if (h) document.body.style.setProperty('--rb', `${h}px`); }); size.observe($('.rbar'));
   showBars();
@@ -43,7 +43,7 @@ export function startBars() {
 let size = null;
 /** The hint makes room as soon as something is opened. */
 export const noHint = () => told?.remove();
-export function stopBars() { on = false; told?.remove(); clearTimeout(timer); if (size) size.disconnect(); body.remove('imm', 'quiet', 'tools', 'pinned', 'sheet-up'); }
+export function stopBars() { on = false; told?.remove(); clearTimeout(timer); if (size) size.disconnect(); body.remove('imm', 'quiet', 'tools', 'pinned', 'sheet-up', 'sheet-tall'); }
 
 document.addEventListener('pointermove', (ev) => {
   if (!on || ev.pointerType !== 'mouse') return; over = inBars(ev.target);

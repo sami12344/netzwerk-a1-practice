@@ -1,10 +1,12 @@
 // Kursbuch and Übungsbuch: the learner's own PDF next to an explanation of every word, with typing, drawing and checked exercises.
-import { app, $, $$, esc, icon, api, toast, view, calm, xpPop, loading, typing, local, fmtDate, loadBooks, lang } from './app.js';
+import { app, $, $$, esc, icon, api, toast, view, calm, loading, typing, local, loadBooks, lang } from './app.js';
 import { idb, fingerprint } from './db.js';
-import { openPdf, renderPage, readPage, cancelBackground, pdfText, whichBook, forgetPages } from './ocr.js';
-import { buildPage, mergePasses, BOOKS, chapterOfPage, partOfPage, partLabel } from './layout.js';
+import { openPdf, renderPage, readPage, cancelBackground, whichBook, forgetPages } from './ocr.js';
+import { buildPage, mergePasses, normaliseMarks, moreMarks, BOOKS, chapterOfPage, partOfPage, partLabel } from './layout.js';
 import { lexicon, entryHtml, tipHtml, mergeAI, saveWord, tone, meant, head } from './explain.js';
-import { compareAnswer, parseKey } from './grade.js';
+import { labels } from './tasks.js';
+import { createHelp } from './aihelp.js';
+import { createExercises } from './exercises.js';
 import { Ink, COLORS } from './ink.js';
 import { Reader, script, germanVoices, pickVoice } from './voice.js';
 import { small, look, setLook, startBars, stopBars, showBars, hideBars, barsOut, covered, steady, workMode, noHint, wireTurns, wirePinch } from './calmview.js';
@@ -13,8 +15,6 @@ const R = { revs: {}, book: null, file: null, pdf: null, page: 0, zoom: 1, mode:
 const B = () => BOOKS[R.book];
 const pack = () => R.src === 'pack';
 const pdfPage = (p) => p + (R.file.offset ?? B().offset);
-const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
-const KIND = { choice: 'Tick the right answers', 'listen-choice': 'Listen and tick', match: 'Match', order: 'Put in order', gap: 'Fill in', write: 'Write', speak: 'Speak', listen: 'Listen', read: 'Read', open: 'Answer' };
 const route = (b) => (b === 'kb' ? 'kursbuch' : 'uebungsbuch');
 
 // ================================================================== the attached book: one picture and one list of checked words per page
@@ -163,7 +163,7 @@ function shell() {
         <div class="pfoot"><button class="btn small ghost" id="fprev"></button><button class="btn small ghost" id="fnext"></button></div></div>
       <aside class="rpanel" id="rpanel" aria-label="Explanations">
         <button class="grab" id="grab" aria-label="Open or close the explanations" aria-expanded="false"><span></span></button>
-        <div class="rtabs"><div class="seg small-seg" role="tablist"><button role="tab" data-tab="words" class="on" aria-selected="true">${icon('learn', 15)} Words</button><button role="tab" data-tab="ex" aria-selected="false">${icon('check', 15)} Exercises <span id="exn"></span></button></div><span class="grow"></span>${pack() ? '' : `<button class="btn small ghost pfile2" data-change aria-label="Change PDF">${icon('library', 15)}<span> PDF</span></button>`}<button class="ib" id="pmenu" aria-label="Book options" aria-haspopup="true">${icon('settings', 17)}</button></div>
+        <div class="rtabs"><div class="seg small-seg" role="tablist"><button role="tab" data-tab="words" class="on" aria-selected="true">${icon('learn', 15)} Words</button><button role="tab" data-tab="ex" aria-selected="false">${icon('check', 15)} Exercises <span id="exn"></span></button><button role="tab" data-tab="ai" aria-selected="false">${icon('spark', 15)} AI help</button></div><span class="grow"></span>${pack() ? '' : `<button class="btn small ghost pfile2" data-change aria-label="Change PDF">${icon('library', 15)}<span> PDF</span></button>`}<button class="ib" id="ptall" aria-label="Make this taller" title="Make this taller">${icon('up', 18)}</button><button class="ib" id="pmenu" aria-label="Book options" aria-haspopup="true">${icon('settings', 17)}</button></div>
         <div class="pbody" id="pbody"></div>
       </aside>
       <div class="voice" id="voice"><button class="btn vgo" id="vgo" aria-label="Read aloud" title="Read aloud">${icon('vol', 20)} <span>Read aloud</span></button>
@@ -188,7 +188,7 @@ function shell() {
   $('#undo').onclick = () => R.ink.undo(); $('#redo').onclick = () => R.ink.redo();
   $('#pdone').onclick = finishPage; $$('[data-change]').forEach((b) => { b.onclick = change; }); $('#pmenu').onclick = options;
   $$('[data-tab]').forEach((b) => { b.onclick = () => { tab(b.dataset.tab); }; });
-  $('#grab').onclick = () => sheet(!$('#rpanel').classList.contains('up'));
+  $('#grab').onclick = () => sheet(!$('#rpanel').classList.contains('up')); $('#ptall').onclick = () => sheet(true, !tall());
   wireWords(); wireVoice(); wireSheet();
   R.turns = wireTurns($('#pscroll'), $('#sheetp'), { can: (el) => R.mode !== 'draw' && !el.closest?.('input, textarea, select'), turn, hint: pullHint });
   wirePinch($('#pscroll'), $('#sheetp'), { zoom: () => R.zoom, set: zoomAt, begin: () => { R.ink.cancel(); hideTip(); } });
@@ -210,19 +210,21 @@ function mode(m) {
   workMode(m !== 'read');
 }
 const tabs = () => $$('[data-tab]').forEach((b) => { const on = b.dataset.tab === R.tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
-function tab(t) { R.tab = t; tabs(); drawPanel(); if (small()) sheet(true); }
+function tab(t) { R.tab = t; tabs(); drawPanel(); if (small()) sheet(true, tall()); }
 const sheetUp = () => !!$('#rpanel')?.classList.contains('up');
-function sheet(up) {
-  const p = $('#rpanel'); if (!p) return; p.classList.toggle('up', up); document.body.classList.toggle('sheet-up', up); $('#grab').setAttribute('aria-expanded', up);
+function sheet(up, tall = false) {
+  const p = $('#rpanel'); if (!p) return; p.classList.toggle('up', up); document.body.classList.toggle('sheet-up', up); document.body.classList.toggle('sheet-tall', up && tall); $('#grab').setAttribute('aria-expanded', up);
+  const b = $('#ptall'); if (b) { b.innerHTML = icon(up && tall ? 'down' : 'up', 18); b.setAttribute('aria-label', up && tall ? 'Make this smaller' : 'Make this taller'); b.title = b.getAttribute('aria-label'); }
   if (up) { noHint(); hideTip(); hideBars(); }
 }
+const tall = () => document.body.classList.contains('sheet-tall');
 /** The sheet follows a finger on its upper edge. */
 function wireSheet() {
   let y = null; const p = $('#rpanel');
   for (const h of [$('#grab'), $('.rtabs')]) {
     h.addEventListener('touchstart', (ev) => { y = small() && ev.touches.length === 1 && !ev.target.closest('.menu') ? ev.touches[0].clientY : null; }, { passive: true });
     h.addEventListener('touchmove', (ev) => { if (y == null) return; const d = ev.touches[0].clientY - y; if (sheetUp() && d > 0) { p.style.transition = 'none'; p.style.transform = `translateY(${d}px)`; } }, { passive: true });
-    for (const t of ['touchend', 'touchcancel']) h.addEventListener(t, (ev) => { if (y == null) return; const d = (ev.changedTouches[0]?.clientY ?? y) - y; y = null; p.style.transition = ''; p.style.transform = ''; if (Math.abs(d) > 44) sheet(d < 0); }, { passive: true });
+    for (const t of ['touchend', 'touchcancel']) h.addEventListener(t, (ev) => { if (y == null) return; const d = (ev.changedTouches[0]?.clientY ?? y) - y; y = null; p.style.transition = ''; p.style.transform = ''; if (Math.abs(d) > 44) { if (d < 0) sheet(true, sheetUp()); else if (tall()) sheet(true); else sheet(false); } }, { passive: true }); // up: open, then taller; down: smaller, then closed
   }
 }
 // ------------------------------------------------------------------ turning pages by hand
@@ -317,7 +319,7 @@ function analyse(raw) {
   const L = lexicon(), fixes = R.data.fix || [];
   const list = (raw.extra && raw.extra.length ? mergePasses(raw.raw, raw.extra, L.known) : raw.raw).map((w) => { const f = fixes.find((x) => Math.abs(x.x - w.box.x) < 0.004 && Math.abs(x.y - w.box.y) < 0.004); return f ? { ...w, text: f.t, conf: 100, k: undefined } : w; });
   R.pg = buildPage({ raw: list, marks: raw.marks, tracks: raw.tracks, fields: raw.fields, known: L.known, aspect: raw.aspect });
-  anchorFields(); units(); drawWords(); drawFields(); drawPanel();
+  anchorFields(); units(); drawWords(); drawFields(); drawPanel(); before(R.seq);
   if (V.items.length) { const i = V.i; voiceLines(); V.load(V.lines, i); } else V.lines = null; // a corrected word is read correctly at once
 }
 function units() {
@@ -345,6 +347,12 @@ const pct = (v) => `${(v * 100).toFixed(3)}%`;
 function drawWords() {
   $('#wlayer').innerHTML = R.pg.words.filter((w) => R.byWord.has(w.i)).map((w) => { const u = R.units[R.byWord.get(w.i)], b = w.box, py = b.h * 0.16; return `<span class="w t-${tone(u.a)}${w.unsure ? ' unsure' : ''}" data-w="${w.i}" style="left:${pct(b.x - 0.002)};top:${pct(b.y - py)};width:${pct(b.w + 0.004)};height:${pct(b.h + py * 2)}"></span>`; }).join('')
     + R.pg.exercises.map((e) => { const listen = /listen/.test(e.kind) || e.tracks.length || /h[öo]r/i.test(e.title); if (!listen) return ''; const t = e.tracks[0]; return `<button class="aud" data-aud="${esc(e.id)}" style="left:${pct(Math.max(0.004, (t ? t.x : e.x) - 0.062))};top:${pct((t ? t.y - 0.022 : e.y0 + 0.004))}" aria-label="Play the audio for exercise ${esc(e.id)}${t ? `, track ${esc(t.track)}` : ''}" title="Audio${t ? ` ${esc(t.track)}` : ''}">${icon('vol', 16)}</button>`; }).join('');
+  numbers();
+}
+/** The printed exercise numbers open their exercise. A small tick shows what is already right. */
+function numbers() {
+  const l = $('#wlayer'); $$('.exno', l).forEach((x) => x.remove());
+  l.insertAdjacentHTML('beforeend', R.pg.exercises.map((e) => { const n = esc(exercises.label(e)), st = exercises.state(e); const w = R.pg.words.filter((q) => !q.num && q.box.x > e.x + 0.012 && Math.abs(q.box.y - e.y) < 0.014).reduce((a, q) => Math.min(a, q.box.x), 1); return `<button class="exno ${st}" data-exno="${esc(e.id)}" style="left:${pct(Math.max(0, e.x - 0.006))};top:${pct(e.y - 0.005)};height:${pct(Math.min(0.02, Math.max(0.012, e.h)) + 0.009)};width:${pct(Math.min(0.05, Math.max(0.022, w - e.x)))}" aria-label="Open exercise ${n}${st === 'ok' ? ', all right' : ''}" title="Exercise ${n}">${st === 'ok' ? icon('check', 11) : ''}</button>`; }).join(''));
 }
 
 // ================================================================== hovering, tapping, scrolling both ways
@@ -355,9 +363,10 @@ function wireWords() {
   layer.addEventListener('click', (ev) => {
     const a = ev.target.closest('[data-aud]');
     if (a) { audio(a.dataset.aud); return; }
+    const x = ev.target.closest('[data-exno]'); if (x) { hideTip(); R.open = x.dataset.exno; tab('ex'); focusEx(R.open); return; }
     if (R.mode === 'type') { addText(ev); return; }
     const w = ev.target.closest('.w');
-    if (w) { select(R.byWord.get(Number(w.dataset.w)), true); if (small() ? !sheetUp() : ev.pointerType === 'touch') tip(w); if (small()) hideBars(); } else emptySpot();
+    if (w) { select(R.byWord.get(Number(w.dataset.w)), true); if (small() ? !sheetUp() || R.tab !== 'words' : ev.pointerType === 'touch') tip(w); if (small()) hideBars(); } else emptySpot();
   });
   $('#pscroll').addEventListener('click', (ev) => { if (ev.target === ev.currentTarget && R.mode === 'read') emptySpot(); });
   $('#tip').addEventListener('click', tipClick);
@@ -369,6 +378,7 @@ function wireWords() {
   $('#pscroll').addEventListener('scroll', hideTip, { passive: true });
   const body = $('#pbody');
   body.addEventListener('click', panelClick);
+  body.addEventListener('focusin', (ev) => { if (ev.target.id === 'aiq' && small() && !tall()) sheet(true, true); }); // room for the answer above the keyboard
   body.addEventListener('keydown', (ev) => { const e = ev.target.closest('[data-entry]'); if (e && ev.target === e && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); select(Number(e.dataset.entry), false); } });
   body.addEventListener('pointerover', (ev) => { const e = ev.target.closest('[data-entry]'); if (!e || ev.pointerType === 'touch') return; $$('.w.peek').forEach((x) => x.classList.remove('peek')); const u = R.units[Number(e.dataset.entry)]; if (u) u.w.forEach((i) => $(`.w[data-w="${i}"]`)?.classList.add('peek')); });
 }
@@ -403,7 +413,8 @@ function select(id, fromPage, keyboard) {
   $$('.w.on').forEach((x) => x.classList.remove('on')); $$('.we.on, .sent.on').forEach((x) => x.classList.remove('on'));
   R.sel = id == null || id < 0 ? null : id;
   const u = R.units[R.sel]; hereButton(); if (!u) return;
-  if (R.tab !== 'words') { R.tab = 'words'; tabs(); drawPanel(); }
+  const stay = fromPage && !keyboard && !(small() && look.list && !sheetUp());
+  if (R.tab !== 'words' && !stay) { R.tab = 'words'; tabs(); drawPanel(); } // a word tapped on the page never closes the exercise or the AI section
   const boxes = u.w.map((i) => $(`.w[data-w="${i}"]`)).filter(Boolean); boxes.forEach((x) => x.classList.add('on'));
   const e = $(`[data-entry="${u.id}"]`), how = calm() ? 'auto' : 'smooth';
   if (e) { e.classList.add('on'); e.closest('.sent')?.classList.add('on'); if (small() && fromPage && look.list) sheet(true); glide($('#pbody'), e.offsetTop - $('#pbody').offsetTop - $('#pbody').clientHeight * 0.28); }
@@ -500,29 +511,33 @@ async function awake(on) {
 // ================================================================== panel: explanations
 function drawPanel() {
   if (!R.pg) return;
-  $('#exn').textContent = R.pg.exercises.length ? `(${R.pg.exercises.length})` : '';
-  if (R.tab === 'ex') { drawExercises(); return; }
+  $('#exn').textContent = R.pg.exercises.length || '';
+  $('#pbody').classList.remove('is-ai');
+  if (R.tab === 'ex') { exercises.draw(); return; }
+  if (R.tab === 'ai') { help.draw(); return; }
   const body = $('#pbody'), n = R.pg.sentences.length;
   if (!n) { body.innerHTML = `<div class="empty">${icon('eye', 26)}<p>No readable text on this page. It may be a picture page.</p></div>`; return; }
   const todo = R.pg.sentences.filter((s) => !R.ai[s.text]).length, unsure = R.pg.words.filter((w) => w.unsure).length;
   const groups = []; for (const s of R.pg.sentences) { const g = groups.at(-1); if (g && g.ex === s.ex) g.list.push(s); else groups.push({ ex: s.ex, list: [s] }); }
   const c = chapterOfPage(R.book, R.page), o = BOOKS[R.book === 'kb' ? 'ub' : 'kb'], op = c && o.parts.find((x) => x[0] === c);
   body.innerHTML = `<div class="phead"><div><b>Page ${R.page}</b> <span class="muted">${partLabel(partOfPage(R.book, R.page)) || B().name}, ${R.units.length} words</span></div>${op ? `<div class="also"><span class="small muted">Same chapter:</span> <a class="abadge s-${o.id}" href="#/${route(o.id)}?p=${op[1]}">${o.name}</a> <a class="abadge s-gl" href="#/learn?ch=${c}">Glossar</a></div>` : ''}</div>
-    ${todo && R.status.enabled ? `<div class="aibar"><button class="btn small" id="aiall">Translate ${todo === n ? 'the sentences on this page' : `${todo} more sentences`}</button><label class="small"><input type="checkbox" id="aiauto" ${local.get('nw.aiAuto', false) ? 'checked' : ''}> do this on every page I open</label></div>` : ''}
+    ${todo && help.on() ? `<div class="aibar"><button class="btn small" id="aiall">Translate ${todo === n ? 'the sentences on this page' : `${todo} more sentences`}</button><label class="small"><input type="checkbox" id="aiauto" ${local.get('nw.aiAuto', false) ? 'checked' : ''}> do this on every page I open</label></div>` : ''}
     ${unsure ? `<div class="note warn small">${unsure} word${unsure === 1 ? ' was' : 's were'} not read clearly from the scan. ${unsure === 1 ? 'It is' : 'They are'} marked with a dashed line; tap to correct.</div>` : ''}
-    ${groups.map((g) => { const e = R.pg.exercises[g.ex]; return `<section class="exg">${e ? `<h3 class="exh"><span class="exid">${esc(e.id)}</span>${/listen/.test(e.kind) || e.tracks.length ? `<button class="listen tiny" data-aud="${esc(e.id)}" aria-label="Audio for ${esc(e.id)}">${icon('vol')}</button>` : ''}<button class="link small" data-goex="${esc(e.id)}">Open exercise</button></h3>` : ''}${g.list.map(sentence).join('')}</section>`; }).join('')}`;
-  const all = $('#aiall'); if (all) all.onclick = () => translate(R.pg.sentences);
-  const auto = $('#aiauto'); if (auto) auto.onchange = () => { local.set('nw.aiAuto', auto.checked); if (auto.checked) translate(R.pg.sentences); };
-  if (R.status.enabled && todo && local.get('nw.aiAuto', false) && !R.busyAI) translate(R.pg.sentences);
+    ${groups.map((g) => { const e = R.pg.exercises[g.ex]; return `<section class="exg">${e ? `<h3 class="exh"><span class="exid">${esc(exercises.label(e))}</span>${/listen/.test(e.kind) || e.tracks.length ? `<button class="listen tiny" data-aud="${esc(e.id)}" aria-label="Audio for ${esc(e.id)}">${icon('vol')}</button>` : ''}<button class="link small" data-goex="${esc(e.id)}">Open exercise</button></h3>` : ''}${g.list.map(sentence).join('')}</section>`; }).join('')}`;
+  const all = $('#aiall'); if (all) all.onclick = () => (help.agreed() ? translate(R.pg.sentences) : tab('ai')); // the AI section asks for the learner's agreement first
+  const auto = $('#aiauto'); if (auto) auto.onchange = () => { local.set('nw.aiAuto', auto.checked); if (auto.checked) { if (help.agreed()) translate(R.pg.sentences); else tab('ai'); } };
+  if (help.on() && help.agreed() && todo && local.get('nw.aiAuto', false) && !R.busyAI) translate(R.pg.sentences);
 }
 function sentence(s) {
   const ai = R.ai[s.text];
-  return `<div class="sent" data-s="${s.i}"><div class="sde"><span lang="de">${esc(s.text)}</span><button class="listen tiny" data-say="${esc(s.text)}" aria-label="Listen to the sentence">${icon('vol')}</button></div>
+  return `<div class="sent" data-s="${s.i}"><div class="sde"><span lang="de">${esc(s.text)}</span><button class="listen tiny" data-say="${esc(s.text)}" aria-label="Listen to the sentence">${icon('vol')}</button><button class="listen tiny" data-asks="${s.i}" aria-label="Ask the AI about this sentence" title="Ask the AI about this sentence">${icon('spark')}</button></div>
     ${ai ? `<div class="str"><p lang="bn">${esc(ai.bn)}</p><p>${esc(ai.en)}</p>${ai.uncertain ? '<p class="warnline small">The scan was hard to read here, so this translation may be incomplete.</p>' : ''}<span class="tag">AI translation</span></div>` : ''}
     <div class="wes">${s.units.map((u) => entryHtml(u, u.printed, u.id, { unsure: u.unsure })).join('')}</div></div>`;
 }
 function panelClick(ev) {
   const t = ev.target, q = (s) => t.closest(s);
+  if (help.click(ev)) return;
+  if (q('[data-asks]')) { const x = R.pg.sentences[Number(q('[data-asks]').dataset.asks)]; help.ask('', { label: x.text, text: x.text }); return; }
   if (q('[data-aud]')) { audio(q('[data-aud]').dataset.aud); return; }
   if (q('[data-goex]')) { tab('ex'); openEx(q('[data-goex]').dataset.goex); return; }
   if (q('[data-save]')) { const u = R.units[Number(q('[data-save]').dataset.save)]; if (u) saveWord(u, u.printed, R.pg.sentences[u.s].text, `${B().name}, p. ${R.page}`); return; }
@@ -539,12 +554,12 @@ async function translate(list) {
   if (R.busyAI) return; R.busyAI = true;
   const seq = R.seq, todo = list.filter((s) => !R.ai[s.text]), b = $('#aiall');
   try {
-    for (let i = 0; i < todo.length; i += 6) {
+    for (let i = 0; i < todo.length; i += 12) {
       if (seq !== R.seq) break;
       if (b) { b.disabled = true; b.innerHTML = `<span class="spinner"></span> ${i} of ${todo.length} sentences`; }
-      const part = todo.slice(i, i + 6), r = await api('POST', '/api/ai/explain', { sentences: part.map((s) => ({ id: s.i, text: s.text })) });
+      const part = todo.slice(i, i + 12), r = await api('POST', '/api/ai/explain', { sentences: part.map((s) => ({ id: s.i, text: s.text })) });
       part.forEach((s) => { if (r[s.i]) R.ai[s.text] = r[s.i]; });
-      if (seq === R.seq) { const y = $('#pbody').scrollTop, sel = R.sel; units(); drawWords(); R.busyAI = true; drawPanel(); $('#pbody').scrollTop = y; if (sel != null) R.sel = null; const nb = $('#aiall'); if (nb && i + 6 < todo.length) { nb.disabled = true; nb.innerHTML = `<span class="spinner"></span> ${i + 6} of ${todo.length} sentences`; } }
+      if (seq === R.seq) { const y = $('#pbody').scrollTop, sel = R.sel; units(); drawWords(); R.busyAI = true; drawPanel(); $('#pbody').scrollTop = y; if (sel != null) R.sel = null; const nb = $('#aiall'); if (nb && i + 12 < todo.length) { nb.disabled = true; nb.innerHTML = `<span class="spinner"></span> ${i + 12} of ${todo.length} sentences`; } }
     }
   } catch (e) { toast(esc(e.message), 5000); } finally { R.busyAI = false; if (seq === R.seq) { drawPanel(); drawDuo(); } }
 }
@@ -563,144 +578,16 @@ function addText(ev) {
   const r = $('#wlayer').getBoundingClientRect(); R.data.texts = (R.data.texts || []).filter((t) => t.t); R.data.texts.push({ x: (ev.clientX - r.left) / r.width, y: (ev.clientY - r.top) / r.height - 0.009, t: '' }); touch(); drawFields(); $(`[data-t="${R.data.texts.length - 1}"]`).focus();
 }
 
-// ================================================================== exercises
-const exData = (id) => (R.data.ex[id] ||= {});
-const own = (e) => e.fields.map((n) => ({ ...R.pg.fields[n], k: fid(R.pg.fields[n]) }));
-/** Word printed right after a tick box, to show what was ticked. */
-const boxLabel = (f) => { const w = R.pg.words.filter((x) => Math.abs(x.box.y + x.box.h / 2 - (f.y + f.h / 2)) < 0.008 && x.box.x > f.x + f.w * 0.5).sort((a, b) => a.box.x - b.box.x)[0]; return w ? w.core : ''; };
-const lineLabel = (f) => { const l = R.pg.words.filter((x) => x.conf > 55 && Math.abs(x.box.y + x.box.h / 2 - (f.y + f.h * 0.55)) < 0.009).sort((a, b) => a.box.x - b.box.x), before = l.filter((x) => x.box.x < f.x + 0.004).slice(-4), after = l.filter((x) => x.box.x > f.x + f.w - 0.01).slice(0, 3); return { before: before.map((x) => x.t).join(' '), after: after.map((x) => x.t).join(' ') }; };
-const contextOf = (e) => R.pg.sentences.filter((s) => R.pg.exercises[s.ex] === e).map((s) => s.text).join('\n');
-
-function drawExercises() {
-  const body = $('#pbody'), list = R.pg.exercises;
-  body.innerHTML = `<div class="phead"><b>Exercises on page ${R.page}</b></div>${R.pg.fields.length && R.mode === 'read' ? '<p class="small muted" style="margin:0 0 10px">Write in the boxes here, or switch to Type or Draw above to work on the page itself.</p>' : ''}
-    ${list.length ? list.map((e) => { const subs = R.subs.filter((s) => s.exercise === e.id), last = subs.at(-1), sc = last && summary(last); return `<div class="exc ${R.open === e.id ? 'open' : ''}" data-ex="${esc(e.id)}"><button class="exb" data-open="${esc(e.id)}" aria-expanded="${R.open === e.id}"><span class="exid">${esc(e.id)}</span><span class="grow"><b lang="de">${esc(e.title || 'Exercise')}</b><span class="muted small">${KIND[e.kind]}${subs.length ? ` · ${subs.length} attempt${subs.length === 1 ? '' : 's'}${sc ? ` · ${sc}` : ''}` : ''}</span></span>${icon('right', 16)}</button>${R.open === e.id ? exForm(e, subs) : ''}</div>`; }).join('')
-      : `<div class="empty">${icon('pen', 26)}<p>No numbered exercises were found on this page. You can still type and draw anywhere on it.</p></div>`}`;
-  $$('[data-open]', body).forEach((b) => { b.onclick = () => { R.open = R.open === b.dataset.open ? null : b.dataset.open; drawExercises(); if (R.open) focusEx(R.open); }; });
-  if (R.open) wireEx(list.find((e) => e.id === R.open));
-}
-function openEx(id) { if (!R.pg || !R.pg.exercises.some((e) => e.id === id)) return; R.open = id; drawExercises(); focusEx(id); $(`.exc[data-ex="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' }); }
-function focusEx(id) { const e = R.pg.exercises.find((x) => x.id === id), s = $('#pscroll'), h = $('#sheetp').getBoundingClientRect().height; s.scrollTo({ top: Math.max(0, e.y0 * h - 30), behavior: calm() ? 'auto' : 'smooth' }); }
-const summary = (s) => { const it = s.result && s.result.items; if (!it || !it.length) return ''; const ok = it.filter((x) => x.verdict === 'correct').length; return `${ok}/${it.length} right`; };
-
-function exForm(e, subs) {
-  const d = exData(e.id), f = own(e), lines = f.filter((x) => x.type === 'line'), boxes = f.filter((x) => x.type === 'box'), type = d.type || (e.kind === 'match' ? 'match' : e.kind === 'order' ? 'order' : lines.length ? 'lines' : 'text');
-  const rows = d.rows || (type === 'match' || type === 'order' ? Math.max(3, Math.min(12, new Set((contextOf(e).match(/(?:^|\n|\s)(\d{1,2})\./g) || []).map((x) => x.trim())).size || 5)) : 0), hasInk = R.ink.within(e.y0, e.y1).some((s) => s.t !== 'hl');
-  return `<div class="exf">
-    ${e.tracks.length || /listen/.test(e.kind) ? `<button class="btn small soft" data-aud="${esc(e.id)}">${icon('vol', 15)} Play audio${e.tracks.length ? ` ${esc(e.tracks.map((t) => t.track).join(', '))}` : ''}</button>` : ''}
-    <label class="small muted">Answer as <select data-type>${[['lines', 'answers on the page'], ['match', 'matching (1 → C)'], ['order', 'order (1, 2, 3 …)'], ['text', 'free text']].map(([v, t]) => `<option value="${v}" ${v === type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-    ${type === 'lines' ? `${lines.map((x, i) => { const l = lineLabel(x); return `<label class="ln"><span class="n">${i + 1}</span><span class="small muted" lang="de">${esc(l.before)}</span><input type="text" data-mf="${x.k}" lang="de" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(R.data.fields[x.k] || '')}"><span class="small muted" lang="de">${esc(l.after)}</span></label>`; }).join('')}${boxes.length ? `<div class="bxs">${boxes.map((x) => `<label><input type="checkbox" data-mf="${x.k}" ${R.data.fields[x.k] ? 'checked' : ''}> <span lang="de">${esc(boxLabel(x)) || 'box'}</span></label>`).join('')}</div>` : ''}${!f.length ? '<p class="small muted">No answer lines were found here. Choose another answer type, or switch to Type mode and tap where you want to write.</p>' : ''}` : ''}
-    ${type === 'match' || type === 'order' ? `<div class="mt">${Array.from({ length: rows }, (_, i) => `<label><b>${i + 1}</b>${type === 'match' ? `<select data-it="${i + 1}"><option value="">–</option>${'ABCDEFGHIJKL'.split('').map((c) => `<option ${d.items?.[i + 1] === c ? 'selected' : ''}>${c}</option>`).join('')}</select>` : `<input data-it="${i + 1}" type="text" size="3" value="${esc(d.items?.[i + 1] || '')}" aria-label="Position ${i + 1}">`}</label>`).join('')}</div><div class="row"><button class="link small" data-rows="1">+ row</button>${rows > 1 ? '<button class="link small" data-rows="-1">− row</button>' : ''}</div>` : ''}
-    <label class="small muted">${type === 'text' ? 'Your answer' : 'Notes or a longer answer (optional)'}<textarea data-text lang="de" rows="${type === 'text' ? 4 : 2}" spellcheck="false">${esc(d.text || '')}</textarea></label>
-    ${hasInk ? `<div class="hand"><span>${icon('pen', 14)} Your handwriting in this exercise will be included.</span>${d.read ? `<label class="small muted">Recognised text (correct it if needed)<textarea data-read rows="3" lang="de">${esc(d.read)}</textarea></label>` : ''}</div>` : `<button class="link small" data-hand>${icon('pen', 13)} Write by hand instead</button>`}
-    <div class="row"><button class="btn small primary" data-check>${icon('check', 15)} Check</button><button class="btn small soft" data-hint>Hint</button><button class="btn small ghost" data-sol>Solution</button></div>
-    <div data-out></div>
-    ${subs.length ? `<details class="custom"><summary>Earlier attempts (${subs.length})</summary>${[...subs].reverse().map((s) => `<div class="att"><b>${fmtDate(s.at)}</b> <span class="muted small">${summary(s) || 'saved'}</span>${resultHtml(s.result, s.basis, s.items)}</div>`).join('')}</details>` : ''}</div>`;
-}
-const HINTS = { gap: ['Look at the word before and after the gap. Which person is it (ich, du, er …), and is it one thing or several?', 'শূন্যস্থানের আগের ও পরের শব্দ দেখুন। কোন পুরুষ (ich, du, er …)? একবচন না বহুবচন?'], choice: ['Cross out what is certainly wrong first. Watch the verb ending: it must fit the subject.', 'যেগুলো নিশ্চিত ভুল সেগুলো আগে বাদ দিন। ক্রিয়ার শেষ অংশ কর্তার সাথে মিলতে হবে।'], match: ['Start with the pair you are most sure about, then use what is left.', 'যে জোড়াটি নিশ্চিত, সেটি দিয়ে শুরু করুন।'], order: ['Look for time words such as zuerst, dann, danach.', 'zuerst, dann, danach-এর মতো সময়সূচক শব্দ খুঁজুন।'], write: ['In a statement the verb is always in second position. Start with a simple subject + verb.', 'সাধারণ বাক্যে ক্রিয়া সবসময় দ্বিতীয় স্থানে। কর্তা + ক্রিয়া দিয়ে শুরু করুন।'], listen: ['Read the questions before you listen, and listen twice.', 'শোনার আগে প্রশ্ন পড়ুন, এবং দুবার শুনুন।'] };
-function wireEx(e) {
-  const box = $(`.exc[data-ex="${CSS.escape(e.id)}"]`), d = exData(e.id), f = $('.exf', box);
-  f.addEventListener('input', (ev) => {
-    const t = ev.target;
-    if (t.dataset.mf != null) { const v = t.type === 'checkbox' ? t.checked : t.value; if (v) R.data.fields[t.dataset.mf] = v; else delete R.data.fields[t.dataset.mf]; const p = $(`#flayer [data-f="${t.dataset.mf}"]`); if (p) { if (p.type === 'checkbox') p.checked = v; else p.value = v; } touch(); }
-    if (t.dataset.it != null) { (d.items ||= {})[t.dataset.it] = t.value; touch(); }
-    if ('text' in t.dataset) { d.text = t.value; touch(); }
-    if ('read' in t.dataset) { d.read = t.value; touch(); }
-  });
-  $('[data-type]', f).onchange = (ev) => { d.type = ev.target.value; touch(); drawExercises(); };
-  $$('[data-rows]', f).forEach((b) => { b.onclick = () => { d.rows = Math.max(1, Math.min(20, $$('.mt label', f).length + Number(b.dataset.rows))); touch(); drawExercises(); }; });
-  const h = $('[data-hand]', f); if (h) h.onclick = () => { mode('draw'); focusEx(e.id); if (innerWidth <= 900) sheet(false); toast('Write on the page inside this exercise, then press Check.'); };
-  $('[data-hint]', f).onclick = async (ev) => {
-    const out = $('[data-out]', f), k = HINTS[e.kind.replace('listen-', '')] || HINTS.gap;
-    if (!R.status.enabled) { out.innerHTML = `<div class="note small"><b>Hint</b> ${esc(k[0])}<br><span lang="bn">${esc(k[1])}</span></div>`; return; }
-    ev.target.disabled = true; try { const r = await api('POST', '/api/ai/hint', { instruction: e.title, context: contextOf(e), answer: collect(e).items.map((x) => `${x.n}: ${x.answer}`).join('\n') }); out.innerHTML = `<div class="note small"><b>Hint</b> ${esc(r.hint_en)}<br><span lang="bn">${esc(r.hint_bn)}</span></div>`; } catch (er) { out.innerHTML = `<div class="note small"><b>Hint</b> ${esc(k[0])}<br><span lang="bn">${esc(k[1])}</span></div>`; void er; } ev.target.disabled = false;
-  };
-  $('[data-check]', f).onclick = () => check(e); $('[data-sol]', f).onclick = () => solution(e);
-}
-function collect(e) {
-  const d = exData(e.id), f = own(e), type = $(`.exc[data-ex="${CSS.escape(e.id)}"] [data-type]`)?.value || d.type, items = [];
-  if (type === 'lines') { f.filter((x) => x.type === 'line').forEach((x, i) => { const v = String(R.data.fields[x.k] || '').trim(), l = lineLabel(x); if (v) items.push({ n: String(i + 1), answer: v, around: `${l.before} ____ ${l.after}`.trim() }); }); const t = f.filter((x) => x.type === 'box' && R.data.fields[x.k]).map(boxLabel); if (t.length) items.push({ n: 'x', answer: `ticked: ${t.join(', ')}`, ticks: t }); }
-  if (type === 'match' || type === 'order') for (const [n, v] of Object.entries(d.items || {})) if (String(v).trim()) items.push({ n, answer: String(v).trim() });
-  if ((d.text || '').trim()) items.push({ n: 'text', answer: d.text.trim() });
-  return { items, d };
-}
-/** Order of trust: the learner's official answer key, then AI, then the learner's own judgement. Always labelled. */
-async function check(e) {
-  const out = $(`.exc[data-ex="${CSS.escape(e.id)}"] [data-out]`), { items, d } = collect(e), pic = R.ink.picture(e.y0, e.y1, R.aspect);
-  if (!items.length && !pic) { out.innerHTML = '<div class="note warn small">Nothing to check yet. Type on the lines, fill in the form here or write by hand on the page.</div>'; return; }
-  if (pic && R.status.enabled && !d.confirmed) {
-    out.innerHTML = loading('Reading your handwriting…');
-    try { const r = await api('POST', '/api/ai/read', { image: pic }); if (r.text || r.unclear.length) { d.read = r.text; d.confirmed = true; touch(); drawExercises(); $(`.exc[data-ex="${CSS.escape(e.id)}"] [data-out]`).innerHTML = `<div class="note small"><b>Is this what you wrote?</b> Correct the recognised text above if needed${r.unclear.length ? ` (unsure: ${esc(r.unclear.join(', '))})` : ''}, then press Check again.</div>`; return; } } catch (er) { out.innerHTML = `<div class="note bad small">${esc(er.message)}</div>`; if (!items.length) return; }
-  }
-  const all = [...items, ...(d.read && d.read.trim() ? [{ n: 'hand', answer: d.read.trim() }] : [])];
-  const key = d.key ? parseKey(d.key) : null, hit = (x) => key[x.n] !== undefined || !!x.ticks, matched = key ? all.filter(hit).length : 0, objective = matched && (matched === all.length || !R.status.enabled);
-  if (objective) {
-    const res = { items: all.map((x) => { if (!hit(x)) return { n: x.n, given: x.answer, verdict: 'unclear', corrected: '', errors: [], explanation_en: 'This part is not in the answer key. Compare it with the solution yourself.', explanation_bn: 'এই অংশটি উত্তরমালায় নেই। সমাধানের সাথে নিজে মিলিয়ে দেখুন।' }; if (x.ticks) { const want = Object.values(key).join(', '), ok = compareAnswer(x.ticks.join(', '), want); return { n: x.n, given: x.answer, verdict: ok.correct ? 'correct' : 'wrong', corrected: want, errors: [], explanation_en: ok.correct ? 'Correct.' : 'Compare your ticks with the solution.', explanation_bn: ok.correct ? 'সঠিক।' : 'সমাধানের সাথে মিলিয়ে দেখুন।' }; } const c = compareAnswer(x.answer, key[x.n]); return { n: x.n, given: x.answer, verdict: c.correct ? 'correct' : c.type === 'spelling' ? 'partly' : 'wrong', corrected: c.answer, errors: c.correct ? [] : [{ type: c.type, en: c.en, bn: c.bn }], explanation_en: c.en, explanation_bn: c.bn }; }) };
-    await store(e, all, res, 'official', !!pic); return;
-  }
-  if (R.status.enabled) {
-    out.innerHTML = loading('Checking your answer…');
-    try { const r = await api('POST', '/api/ai/grade', { instruction: e.title, context: contextOf(e), items: all.map((x) => ({ n: x.n, answer: x.around ? `${x.answer}   (in: ${x.around})` : x.answer })), official: d.key || '' }); r.items.forEach((x) => { const o = all.find((q) => q.n === x.n); if (o) x.given = o.answer; }); await store(e, all, r, r.basis === 'official' ? 'official+ai' : 'ai', !!pic); } catch (er) { out.innerHTML = `<div class="note bad small">${esc(er.message)} Your answers are saved.</div>`; }
-    return;
-  }
-  selfCheck(e, all.length ? all : [{ n: 'hand', answer: '(handwritten on the page)' }], out, !!pic);
-}
-function selfCheck(e, items, out, hasDrawing) {
-  const k = exData(e.id).key;
-  out.innerHTML = `<div class="note small"><b>Check it yourself.</b> ${k ? `Your solution for ${esc(e.id)} has no numbers that match these answers, so compare them here:<pre lang="de">${esc(k)}</pre>` : `There is no answer key for ${esc(e.id)} yet and the site’s AI is not switched on, so nothing is judged automatically. <button class="link" data-addkey>Add the official solution</button>`}</div>
-    ${items.map((x, i) => `<div class="selfr" data-i="${i}"><span class="n">${esc(x.n)}</span><span class="grow" lang="de">${esc(x.answer)}</span><label><input type="radio" name="s${i}" value="correct"> right</label><label><input type="radio" name="s${i}" value="wrong"> wrong</label><input class="fixed hidden" type="text" lang="de" placeholder="correct answer"></div>`).join('')}<button class="btn small primary" data-self>Save</button>`;
-  const ak = $('[data-addkey]', out); if (ak) ak.onclick = () => solution(e);
-  $$('.selfr', out).forEach((r) => r.addEventListener('change', () => { $('.fixed', r).classList.toggle('hidden', $('input:checked', r)?.value !== 'wrong'); }));
-  $('[data-self]', out).onclick = async () => {
-    const rows = $$('.selfr', out).map((r, i) => ({ v: $('input:checked', r)?.value, fixed: $('.fixed', r).value.trim(), x: items[i] }));
-    if (rows.some((r) => !r.v)) { toast('Mark each answer as right or wrong first.'); return; }
-    await store(e, items, { items: rows.map((r) => ({ n: r.x.n, given: r.x.answer, verdict: r.v, corrected: r.v === 'wrong' ? r.fixed : r.x.answer, errors: [], explanation_en: r.v === 'wrong' ? 'You marked this as wrong.' : 'You marked this as right.', explanation_bn: r.v === 'wrong' ? 'আপনি এটিকে ভুল চিহ্নিত করেছেন।' : 'আপনি এটিকে ঠিক চিহ্নিত করেছেন।' })) }, 'self', hasDrawing);
-  };
-}
-const BASIS = { official: ['good', 'Checked with your official answer key'], 'official+ai': ['good', 'Official answer key, explained by AI'], ai: ['warn', 'AI-suggested: there is no official key here, so it can be wrong'], self: ['', 'Checked by you'] };
-const VERDICT = { correct: ['good', 'check', 'right'], partly: ['warn', 'pen', 'almost'], wrong: ['bad', 'x', 'not yet'], unclear: ['', 'eye', 'cannot be judged for sure'] };
-function resultHtml(r, basis, items = []) {
-  if (!r || !r.items) return items.map((x) => `<div class="small" lang="de">${esc(x.n)}: ${esc(x.answer)}</div>`).join('');
-  const b = BASIS[basis] || BASIS.self;
-  return `<div class="res"><span class="pill ${b[0]}">${esc(b[1])}</span>${r.items.map((x) => { const v = VERDICT[x.verdict] || VERDICT.unclear; return `<div class="ri ${v[0]}"><div class="row"><span class="pill ${v[0]}">${icon(v[1], 12)} ${v[2]}</span><b>${esc(x.n === 'text' ? 'Text' : x.n === 'hand' ? 'Handwriting' : x.n === 'x' ? 'Boxes' : x.n)}</b><span lang="de" class="${x.verdict === 'correct' ? '' : 'given'}">${esc(x.given)}</span>${x.confidence === 'low' ? '<span class="pill warn">AI is not sure</span>' : ''}</div>
-    ${x.verdict !== 'correct' && x.corrected ? `<div>${icon('right', 13)} <b lang="de">${esc(x.corrected)}</b>${x.also_accepted && x.also_accepted.length ? ` <span class="muted small" lang="de">also: ${esc(x.also_accepted.join(' / '))}</span>` : ''}</div>` : ''}
-    ${(x.errors || []).map((q) => `<span class="pill">${esc(q.type)}</span>`).join(' ')}<p class="small">${esc(x.explanation_en || '')}</p><p class="small" lang="bn">${esc(x.explanation_bn || '')}</p></div>`; }).join('')}
-    ${r.overall_en ? `<p class="small"><b>Overall</b> ${esc(r.overall_en)}<br><span lang="bn">${esc(r.overall_bn || '')}</span></p>` : ''}</div>`;
-}
-async function store(e, items, result, basis, hasDrawing) {
-  const id = uid(), sub = { id, book: R.book, page: R.page, exercise: e.id, items, result, basis, hasDrawing }, src = R.book === 'kb' ? 'kursbuch' : 'uebungsbuch';
-  try {
-    await api('POST', '/api/submissions', sub); R.subs.push({ ...sub, at: new Date().toISOString() });
-    const bad = result.items.filter((x) => ['wrong', 'partly'].includes(x.verdict));
-    for (const x of bad) await api('POST', '/api/mistakes', { ref: `${R.book}:${R.page}:${e.id}:${id}:${x.n}`, group: `${R.book}:${R.page}:${e.id}:${x.n}`, source: src, book: R.book, page: R.page, exercise: e.id, chapter: chapterOfPage(R.book, R.page), kind: e.kind, question: e.title, cue: (items.find((q) => q.n === x.n) || {}).around || contextOf(e).slice(0, 600), given: x.given, correct: x.corrected, explanation: x.explanation_en, explanationBn: x.explanation_bn, basis, topic: result.topic || '', errorTypes: (x.errors || []).map((q) => q.type) });
-    exData(e.id).confirmed = false; touch(); R.open = e.id; drawExercises();
-    $(`.exc[data-ex="${CSS.escape(e.id)}"] [data-out]`).innerHTML = resultHtml(result, basis, items) + (bad.length ? `<p class="small muted">${bad.length} answer${bad.length === 1 ? '' : 's'} added to your <a href="#/mistakes">mistake log</a>. Change your answer and check again whenever you like; every attempt is kept.</p>` : '');
-    if (!bad.length && result.items.every((x) => x.verdict === 'correct')) xpPop('Richtig!', $('#pbody'));
-  } catch (er) { $(`.exc[data-ex="${CSS.escape(e.id)}"] [data-out]`).innerHTML = `<div class="note bad small">Not saved: ${esc(er.message)}. Your answers are still here, please try again.</div>`; }
-}
-
-// ================================================================== official answer key (from the learner's own Klett download)
-async function solution(e) {
-  const out = $(`.exc[data-ex="${CSS.escape(e.id)}"] [data-out]`), d = exData(e.id), tried = R.subs.some((s) => s.exercise === e.id);
-  if (d.key) { if (!tried && !confirm('You have not checked an answer yet. Show the solution anyway?')) return; out.innerHTML = `<div class="note good small"><b>Official solution (your key)</b><pre lang="de">${esc(d.key)}</pre><button class="link" data-edit>Change</button></div>`; $('[data-edit]', out).onclick = () => { const k = d.key; d.key = ''; solution(e).then(() => { $('[data-key]', out).value = k; }); }; return; }
-  const lib = await idb.get('misc', `key:${R.book}`).catch(() => null), found = lib && findKey(lib.text, chapterOfPage(R.book, R.page), e.id);
-  out.innerHTML = `<div class="note small"><b>Official solution for ${esc(e.id)}</b><p>Klett offers the solutions as a PDF to registered users: <a href="https://www.klett-sprachen.de/netzwerk-neu/medienA1" target="_blank" rel="noopener">Klett download page</a>. ${lib ? '' : 'Add that PDF once and this site finds the right place for every exercise.'}</p>
-    ${found ? `<p>Found in your solutions PDF. Is this exercise ${esc(e.id)}?</p>` : lib ? '<p>This exercise was not found in your solutions PDF. You can type or paste the solution.</p>' : ''}
-    <textarea data-key rows="4" lang="de" placeholder="1 heißen  2 wohnen  3 …">${esc(found || '')}</textarea>
-    <div class="row"><button class="btn small primary" data-use>${found ? 'Yes, use it' : 'Save solution'}</button><label class="btn small soft">Add solutions PDF<input type="file" accept="application/pdf" data-pdf hidden></label></div></div>`;
-  $('[data-use]', out).onclick = () => { const v = $('[data-key]', out).value.trim(); if (!v) return; d.key = v; touch(); out.innerHTML = '<div class="note good small">Saved. “Check” now uses this official solution.</div>'; };
-  $('[data-pdf]', out).onchange = async (ev) => { const f = ev.target.files[0]; if (!f) return; out.innerHTML = loading('Reading the solutions PDF…'); try { const text = await pdfText(f); if (text.replace(/\s/g, '').length < 200) throw new Error('it contains no readable text'); await idb.put('misc', `key:${R.book}`, { name: f.name, text }); solution(e); } catch (er) { out.innerHTML = `<div class="note bad small">The solutions could not be read: ${esc(er.message)}.</div>`; } };
-}
-export function findKey(text, chapter, exId) {
-  const t = `\n${text}`, start = [...t.matchAll(/\n\s*(?:Kapitel|Lektion)\s+(\d{1,2})\b[^\n]*/g)], i = start.findIndex((m) => Number(m[1]) === chapter), j = i < 0 ? -1 : start.findIndex((m, k) => k > i && Number(m[1]) !== chapter);
-  const part = i < 0 ? '' : t.slice(start[i].index, j < 0 ? undefined : start[j].index), [, num, let_] = exId.match(/^(\d+)([a-h]?)$/) || [];
-  if (!part || !num) return '';
-  const head = new RegExp(`\\n\\s*${num}\\s?${let_ || ''}(?=[\\s:.)])`), m = part.match(head);
-  let from = m ? m.index + m[0].length : -1;
-  if (from < 0 && let_) { const n = part.match(new RegExp(`\\n\\s*${num}\\s?a(?=[\\s:.)])`)); if (n) { const rest = part.slice(n.index + n[0].length), q = rest.match(new RegExp(`\\n\\s*${let_}(?=[\\s:.)])`)); if (q) from = n.index + n[0].length + q.index + q[0].length; } }
-  if (from < 0) return '';
-  const rest = part.slice(from), end = rest.search(/\n\s*(?:\d{1,2}\s?[a-h]|[b-h](?=\s)|Kapitel)\b/);
-  return rest.slice(0, end < 0 ? 600 : Math.min(end, 900)).replace(/\s+/g, ' ').trim();
+// ================================================================== exercises and AI help
+const help = createHelp({ R, own: () => !pack(), texts: () => R.pg.sentences.map((s) => s.text).join('\n').slice(0, 7900), redraw: () => { if (R.pg && R.tab !== 'words') drawPanel(); }, openTab: () => { tab('ai'); if (small()) sheet(true, true); } });
+const exercises = createExercises({ R, fid, touch: () => touch(), audio: (id) => audio(id), mode, sheet, focus: focusEx, turn, help });
+function openEx(id) { const e = R.pg && exercises.find(id); if (!e) return; R.open = e.id; drawPanel(); focusEx(e.id); }
+function focusEx(id) { const e = R.pg.exercises.find((x) => x.id === id), s = $('#pscroll'), h = $('#sheetp').getBoundingClientRect().height; if (e) s.scrollTo({ top: Math.max(0, e.y0 * h - 30), behavior: calm() ? 'auto' : 'smooth' }); }
+/** The last exercise number before this page: "b" at the top of a page goes on from it. Only attached books, where the page before is at hand. */
+async function before(seq) {
+  if (R.beforeOf === `${R.book}:${R.page}`) return; R.before = null; if (!pack() || !R.pg.exercises.some((e) => e.num == null)) return;
+  const pages = []; for (let n = pdfPage(R.page) - 1; n >= 1 && pages.length < 4 && !pages[0]?.some((m) => m.num != null); n--) { const raw = await textOf(n).catch(() => null); if (seq !== R.seq) return; pages.unshift(normaliseMarks(moreMarks(raw?.marks || [], raw?.raw || []))); }
+  R.before = pages.reduce((b, m) => labels(m, b).last, null); R.beforeOf = `${R.book}:${R.page}`; if (R.before?.num != null) { drawPanel(); numbers(); }
 }
 
 // ================================================================== saving, finishing, options

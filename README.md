@@ -38,7 +38,8 @@
 
 **Übungsbuch**
 - Type on the lines, tick the boxes, or write by hand with pen, highlighter and eraser.
-- Answers are checked against the official key you add. With the optional AI switched on, open answers and handwriting are checked too, clearly marked as AI-suggested.
+- Every exercise opens on its own: what to do, how to solve it, places to answer inside the sentences, and a check for each answer. The printed numbers on the page open them.
+- Optional **AI help** (free with Google Gemini, or DeepSeek or Claude): explains a page and its grammar, works out the exercises with steps and answers, answers questions about the page and checks open answers and handwriting. Always marked as AI; your official answer key counts more.
 - Hints come before solutions, and every attempt is kept.
 
 **Glossar**
@@ -92,11 +93,11 @@ The word list is not part of the repository; [data/README.md](data/README.md) de
 | Backend | Express, deployed on Vercel as one function |
 | Database | PostgreSQL (Neon) in production, SQLite locally, behind one interface |
 | Sign-in | Google Identity Services with server-side token checks and HttpOnly sessions |
-| AI (optional) | Claude through the Anthropic SDK, server-side only, with caching and daily limits |
+| AI (optional) | Google Gemini (free plan), DeepSeek or Claude, server-side only, with automatic fallback, caching and daily limits |
 
 ```
 api/index.js            Vercel entry point
-server/                 server.js (auth, tests, library), study.js (mistakes, cards, plan, focus), books.js (attached books), ai.js, store.js
+server/                 server.js (auth, tests, library), study.js (mistakes, cards, plan, focus), books.js (attached books), ai.js (what the AI does), ai-models.js (which AI answers), store.js
 public/                 app.js and one module per section; engine, plan-engine, timer-core and grade hold the shared rules
 content/                texts of the guides, the exam and study pages, the Bengali pages and the privacy page
 scripts/pages.mjs       builds those pages, sitemap.xml and robots.txt into public/
@@ -120,7 +121,7 @@ npm test
 3. **Google OAuth client** (Google Cloud Console → APIs & Services):
    - Configure the OAuth consent screen (External; scopes `openid`, `email`, `profile`).
    - Create an OAuth client ID of type **Web application**, with **Authorized JavaScript origins** `https://<your-project>.vercel.app` (plus `http://localhost:3000` and `http://localhost` for local use). No redirect URI or client secret is needed.
-4. **Environment variables** (Settings → Environment Variables): `GOOGLE_CLIENT_ID`, `ADMIN_EMAILS` (your Google address), and optionally `ALLOWED_EMAILS` and `ANTHROPIC_API_KEY`.
+4. **Environment variables** (Settings → Environment Variables): `GOOGLE_CLIENT_ID`, `ADMIN_EMAILS` (your Google address), and optionally `ALLOWED_EMAILS` and `GEMINI_API_KEY` (free AI help).
 5. **Redeploy**, sign in with the owner account, open **Owner tools** (avatar → Settings) and upload `vocab.json`. There you can also attach your own copy of the books by choosing the folder `data/books`, and list the Google addresses that may open it. Printable chapter PDFs go to **Library** (each under 3.3 MB; add `meta.json` in the same selection for titles and page counts).
 
 ## Environment variables
@@ -132,9 +133,12 @@ npm test
 | `ADMIN_EMAILS` | yes | Comma-separated Google addresses allowed to upload the dataset |
 | `BOOK_READERS` | optional | Google addresses that may open the attached books besides the owner (the Owner page can add readers too) |
 | `ALLOWED_EMAILS` | optional | Restrict sign-in to these addresses (empty = any Google account) |
-| `ANTHROPIC_API_KEY` | optional | Switches on sentence translation, checking of open answers and handwriting reading |
-| `AI_MODEL` | optional | Claude model (default `claude-opus-5-6`) |
-| `AI_DAILY_LIMIT` / `AI_SITE_DAILY_LIMIT` | optional | AI requests per learner (80) and for the whole site (600) per day |
+| `GEMINI_API_KEY` | optional | Switches on the AI help with Google's free plan. Create it at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
+| `GEMINI_MODELS` | optional | Models in the order they are tried (default `gemini-helium,gemini-3.5-flash-lite`) |
+| `GEMINI_PAID` | optional | `1` when billing is on. On the free plan visitors from the EEA, Switzerland and the UK get no AI, because Google's terms require the paid plan for them |
+| `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY` | optional | Paid services, used alone or when the free quota is empty |
+| `DEEPSEEK_MODEL`, `AI_MODEL` | optional | Their models (default `deepseek-flash`, `claude-opus-5-6`) |
+| `AI_DAILY_LIMIT` / `AI_SITE_DAILY_LIMIT` | optional | AI requests per learner (30 on the free plan, otherwise 80) and for the whole site (600) per day |
 | `SESSION_SECRET` | optional | Salt for hashing session tokens; if unset, a random one is generated once and stored in the database |
 | `SESSION_DAYS` | optional | Session length in days (default 30) |
 | `DATABASE_PATH` | local | SQLite file (default `data/app.db`) |

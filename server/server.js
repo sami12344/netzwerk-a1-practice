@@ -349,8 +349,8 @@ export async function createApp(opts = {}) {
       learnedRule: 'An entry is learned after two correct unaided answers on two different completed tests. Writing counts only when the sentence was committed before the answer was shown and self-checked 3/3.' });
   }));
 
-  bookFiles(app, { store, requireUser, isAdmin, wrap, now, env, dir: PROD ? null : opts.booksDir !== undefined ? opts.booksDir : path.join(ROOT, 'data', 'books'), localTest: DEV_LOGIN });
-  studyRoutes(app, { store, requireUser, requireVocab, wrap, now, env, getVocab, aiClient: opts.aiClient });
+  const books = bookFiles(app, { store, requireUser, isAdmin, wrap, now, env, dir: PROD ? null : opts.booksDir !== undefined ? opts.booksDir : path.join(ROOT, 'data', 'books'), localTest: DEV_LOGIN });
+  studyRoutes(app, { store, requireUser, requireVocab, wrap, now, env, getVocab, books, isAdmin, aiClient: opts.aiClient, aiFetch: opts.aiFetch, clock: opts.clock });
 
   app.get(['/healthz', '/api/healthz'], wrap(async (req, res) => res.json({ ok: true, storage: store.kind, vocabLoaded: !!(await getVocab()) })));
   app.use(express.static(path.join(ROOT, 'public'), { extensions: ['html'], maxAge: PROD ? '1h' : 0 }));
