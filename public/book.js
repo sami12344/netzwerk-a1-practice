@@ -3,12 +3,13 @@ import { app, $, $$, esc, icon, api, toast, view, calm, loading, typing, local, 
 import { idb, fingerprint } from './db.js';
 import { openPdf, renderPage, readPage, cancelBackground, whichBook, forgetPages } from './ocr.js';
 import { buildPage, mergePasses, normaliseMarks, moreMarks, BOOKS, chapterOfPage, partOfPage, partLabel } from './layout.js';
-import { lexicon, entryHtml, tipHtml, mergeAI, saveWord, tone, meant, head } from './explain.js';
+import { lexicon, entryHtml, tipHtml, mergeAI, saveWord, tone, meant, head, partsOf, partsSay } from './explain.js';
 import { labels } from './tasks.js';
 import { createHelp } from './aihelp.js';
 import { createExercises } from './exercises.js';
 import { Ink, COLORS } from './ink.js';
 import { Reader, script, germanVoices, pickVoice } from './voice.js';
+import { Subtitles } from './subtitle.js';
 import { small, look, setLook, startBars, stopBars, showBars, hideBars, barsOut, covered, steady, workMode, noHint, wireTurns, wirePinch } from './calmview.js';
 
 const R = { revs: {}, book: null, file: null, pdf: null, page: 0, zoom: 1, mode: 'read', tab: 'words', data: null,  units: [], ai: {}, sel: null, saveT: null, seq: 0, subs: [], doneAt: null, status: { enabled: false } };
@@ -171,10 +172,10 @@ function shell() {
           <span class="vpos" id="vpos"></span><button class="ib" id="vprev" aria-label="Sentence before" title="Sentence before">${icon('left', 21)}</button><button class="vplay" id="vplay"></button><button class="ib" id="vnext" aria-label="Next sentence" title="Next sentence">${icon('right', 21)}</button>
           <label class="vsel" title="Reading speed"><span id="vrl" aria-hidden="true">${V.rate}×</span><select id="vrate" aria-label="Reading speed">${RATES.map(([r, n]) => `<option value="${r}" ${r === V.rate ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
           <label class="vsel vwho" id="vwhob" title="Voice" hidden><span aria-hidden="true">${icon('settings', 17)}</span><select id="vwho" aria-label="Voice"></select></label>
-          <button class="ib" id="vx" aria-label="Stop reading aloud" title="Stop">${icon('x', 18)}</button>
+          <button class="ib vcc" id="vcc"><span aria-hidden="true">CC</span></button><button class="ib" id="vx" aria-label="Stop reading aloud" title="Stop">${icon('x', 18)}</button>
           <button class="btn small vhere" id="vhere" hidden>${icon('play', 14)} Read from the word I tapped</button>
         </div></div>
-      <div class="duo" id="duo" hidden><button class="duo-t" id="duot" title="Open the word list"><span class="duo-1" id="duo1"></span><span class="duo-2" id="duo2"></span></button><button class="ib" id="duox" aria-label="Do not show these two lines">${icon('x', 16)}</button></div>
+      <div class="duo" id="duo" hidden><button class="duo-t" id="duot" title="Open the word list"><span class="duo-1" id="duo1"></span><span class="duo-2" id="duo2"></span></button><button class="ib" id="duox" aria-label="Turn the subtitles off">${icon('x', 16)}</button><button class="duo-get" id="duog" hidden></button></div>
       <div class="pflash" id="pflash" role="status"></div><div class="pull" id="pull" aria-hidden="true"></div>
       <span class="rsave small muted" id="rsave" role="status"></span>
     </div><div class="stamp-tip" id="tip" role="tooltip" hidden></div></div>`;
@@ -395,13 +396,13 @@ function tipClick(ev) {
   openList(u.id);
 }
 /** Opens the word list at one word. */
-function openList(id) { sheet(true); select(id, false); }
+function openList(id) { if (small()) sheet(true); select(id, false); }
 function tip(el) {
-  const u = R.units[R.byWord.get(Number(el.dataset.w))], t = $('#tip'); if (!u) return;
+  const u = R.units[R.byWord.get(Number(el.dataset.w))], t = $('#tip'), ps = partsOf(u); if (!u) return;
   $$('.w.hov').forEach((x) => x.classList.remove('hov')); u.w.forEach((i) => $(`.w[data-w="${i}"]`)?.classList.add('hov'));
   const act = small() && R.byWord.get(Number(el.dataset.w)) === R.sel, keep = u.a && u.a.pos !== 'name' && u.a.pos !== 'num';
-  t.className = `stamp-tip t-${tone(u.a)} ${act ? 'act' : ''}`; t.setAttribute('role', act ? 'group' : 'tooltip'); t.hidden = false;
-  t.innerHTML = tipHtml(u, u.printed) + (act ? `<span class="tip-b"><button data-say="${esc(u.printed.replace(/ … /g, ' '))}" aria-label="Listen" title="Listen">${icon('vol', 19)}</button>${lineOf(u.id, true) >= 0 ? `<button data-tip="read" aria-label="Read aloud from here" title="Read aloud from here">${icon('play', 18)}</button>` : ''}${keep ? `<button data-tip="save" aria-label="Save to my cards" title="Save to my cards">${icon('plus', 19)}</button>` : ''}<button data-tip="list">More</button></span>` : '');
+  t.className = `stamp-tip t-${tone(u.a)} ${act ? 'act' : ''} ${ps ? 'has-pd' : ''}`; t.setAttribute('role', act ? 'group' : 'tooltip'); t.hidden = false;
+  t.innerHTML = tipHtml(u, u.printed, act) + (act ? `<span class="tip-b"><button data-say="${esc(ps ? partsSay(u, ps) : u.printed.replace(/ … /g, ' '))}" aria-label="Listen" title="Listen">${icon('vol', 19)}</button>${lineOf(u.id, true) >= 0 ? `<button data-tip="read" aria-label="Read aloud from here" title="Read aloud from here">${icon('play', 18)}</button>` : ''}${keep ? `<button data-tip="save" aria-label="Save to my cards" title="Save to my cards">${icon('plus', 19)}</button>` : ''}<button data-tip="list">More</button></span>` : '');
   const r = el.getBoundingClientRect(), b = t.getBoundingClientRect(); let y = r.top - b.height - 10; if (y < covered() + 6) y = Math.min(r.bottom + 10, innerHeight - b.height - 8);
   t.style.left = `${Math.max(8, Math.min(innerWidth - b.width - 8, r.left + r.width / 2 - b.width / 2))}px`; t.style.top = `${y}px`;
 }
@@ -437,7 +438,10 @@ function wireVoice() {
   $('#vwho').onchange = (ev) => { local.set('nw.voice', { name: ev.target.value }); if (V.state === 'play') V.play(); };
   $('#vhere').onclick = () => readFrom(R.sel);
   $('#duot').onclick = () => { if (R.duo != null) openList(R.duo); };
-  $('#duox').onclick = () => { setLook('two', false); drawDuo(); toast('The two lines are off. The settings wheel in the menu brings them back.', 4200); };
+  const subs = (on) => { setLook('two', on); setLook('sub', on); drawDuo(); };
+  $('#duox').onclick = () => { subs(false); toast('Subtitles are off. The CC button brings them back.', 4200); };
+  $('#vcc').onclick = () => subs(!(look.two || look.sub));
+  $('#duog').onclick = () => T.start();
 }
 /** Starts, or goes on, at the sentence of a word. */
 function readFrom(sel) { if (!R.pg) return; voiceLines(); const i = lineOf(sel); if (i < 0) return; if (V.state === 'off' || !V.items.length) V.load(V.lines, i); else V.jump(i); if (V.state !== 'play') V.play(); hideBars(); }
@@ -461,13 +465,16 @@ function voiceState(s) {
   if (all.length > 1 && w.options.length !== all.length) w.innerHTML = all.map((v) => `<option value="${esc(v.name)}" ${v === pickVoice() ? 'selected' : ''}>${esc(v.name.replace(/^Microsoft |\(.*\)|- German.*$| Online/g, '').trim() || v.name)}</option>`).join('');
   awake(s === 'play'); hereButton(); drawDuo();
 }
+/** The English of a sentence: it comes with the attached book, or from the AI, or from the translator of the browser. A line with a single word needs only the dictionary. */
+const T = new Subtitles(() => drawDuo());
+const english = (s, ai, list) => { const w = list.filter((u) => u.a?.pos !== 'art'), a = w.length === 1 && w[0].a; return R.raw?.en?.[s.text] || ai?.en || (a && a.pos !== 'name' && a.pos !== 'num' ? plain(meant(w[0]).en) : null) || T.get(s.text); };
 /** Marks the sentence that is being read, on the page and in the word list, and keeps it in view. */
 function voiceLine(i) {
   $$('.w.say, .w.now, .sent.saying').forEach((x) => x.classList.remove('say', 'now', 'saying'));
   const s = V.items[i], pos = $('#vpos'); if (!pos) return;
   pos.innerHTML = s ? `<span class="sr">Page ${R.page}, sentence ${i + 1} of </span><span aria-hidden="true">${i + 1}/</span>${V.items.length}` : `<span class="sr">Page ${R.page}</span>`; hereButton(); drawDuo(); if (!s) return;
   const on = s.words.map((k) => $(`.w[data-w="${k}"]`)).filter(Boolean); on.forEach((x) => x.classList.add('say')); if (!on.length) return;
-  const box = $('#pscroll'), q = box.getBoundingClientRect(), r = on[0].getBoundingClientRect(), bar = $('#voice').offsetHeight + 24, foot = bar + (!small() ? 16 : sheetUp() ? $('#rpanel').offsetHeight : $('#duo').offsetHeight);
+  const box = $('#pscroll'), q = box.getBoundingClientRect(), r = on[0].getBoundingClientRect(), bar = $('#voice').offsetHeight + 24, foot = bar + (small() && sheetUp() ? $('#rpanel').offsetHeight : $('#duo').offsetHeight + (small() ? 0 : 16));
   if (r.top < q.top + 30 || r.bottom > q.bottom - foot || r.left < q.left || r.left > q.right - 40) box.scrollTo({ top: box.scrollTop + r.top - q.top - (q.height - foot) * 0.25, left: R.zoom > 1 ? box.scrollLeft + r.left - q.left - 24 : 0, behavior: calm() ? 'auto' : 'smooth' });
   if (R.tab !== 'words' || !R.pg) return;
   const u = R.units[R.byWord.get(s.words.find((k) => R.byWord.has(k)))], e = u && $(`.sent[data-s="${u.s}"]`); if (!e) return;
@@ -485,15 +492,23 @@ function voiceWord(i) {
 const plain = (t) => String(t || '').replace(/\s*[([][^)\]]*[)\]]/g, '').trim() || String(t || '');
 const brief = (t) => plain(t).split(/\s*[;,/]\s*/)[0] || plain(t);
 const mine = (u) => { const m = meant(u); return lang() === 'en' ? { code: 'en', text: m.en, more: '' } : { ...m.n, more: m.en }; };
-/** Two lines while reading aloud: the word being said, and the sentence. Without a translation of the sentence its words are explained one by one. */
+/** Two lines while reading aloud: the word being said, and the sentence in English. Until there is a translation its words are explained one by one. */
 function drawDuo() {
-  const d = $('#duo'); if (!d) return; const s = V.items[V.i], on = look.two && V.state !== 'off' && !!s && !!R.pg;
-  d.hidden = !on; $('#reader').classList.toggle('has-duo', on); if (on) noHint(); if (!on) { R.duoKey = null; return; }
-  const key = `${R.book}${R.page}:${V.i}:${R.busyAI ? 1 : 0}`; if (R.duoKey === key) return; R.duoKey = key;
-  const list = R.units.filter((u) => u.w.some((i) => s.words.includes(i))), ai = list.length && R.ai[R.pg.sentences[list[0].s].text], l = lang();
-  $('#duo2').innerHTML = ai ? `<span class="duo-ai" lang="${l === 'bn' ? 'bn' : 'en'}">${esc(l === 'bn' ? ai.bn : ai.en)}</span>` : `<i>Word by word:</i> ${list.filter((u) => u.a?.pos !== 'art').map((u) => { const m = u.a && u.a.pos !== 'name' && u.a.pos !== 'num' ? mine(u) : { code: 'de', text: u.printed }; return `<span data-g="${u.id}" lang="${m.code}" dir="auto">${esc(brief(m.text))}</span>`; }).join(' · ')}`;
-  $('#duo2').scrollLeft = 0; $('#duo2').classList.toggle('is-ai', !!ai);
-  const first = list.find((u) => u.a && u.a.pos !== 'art') || list[0]; if (first) duoWord(first); else $('#duo1').innerHTML = `<b lang="de">${esc(s.text)}</b>`;
+  const d = $('#duo'); if (!d) return; const s = V.items[V.i], on = (look.two || look.sub) && V.state !== 'off' && !!s && !!R.pg, cc = $('#vcc'), said = look.two || look.sub;
+  cc.classList.toggle('on', said); cc.setAttribute('aria-pressed', said); cc.title = said ? 'Turn the subtitles off' : 'Turn the subtitles on'; cc.setAttribute('aria-label', cc.title);
+  d.hidden = !on; $('#reader').classList.toggle('has-duo', on); if (on) noHint(); if (!on) { R.duoKey = null; document.body.style.setProperty('--duo', '0px'); return; }
+  const list = R.units.filter((u) => u.w.some((i) => s.words.includes(i))), ai = list.length && R.ai[R.pg.sentences[list[0].s].text], en = look.sub ? english(s, ai, list) : null;
+  if (look.sub && !en) T.check();
+  const ask = look.sub && !en && (T.state === 'ask' || T.state === 'load'), key = [R.book, R.page, V.i, R.busyAI, look.two, look.sub, en, ask && T.state, Math.round(T.part * 100)].join('|'); if (R.duoKey === key) return; R.duoKey = key;
+  const one = $('#duo1'), two = $('#duo2'), get = $('#duog'), waits = T.state === 'ready' && en == null;
+  one.hidden = !look.two; two.hidden = !look.sub; get.hidden = !ask; get.disabled = T.state === 'load';
+  get.textContent = T.state === 'load' ? `Chrome is loading its translator${T.part ? `, ${Math.round(T.part * 100)} %` : ' …'}` : 'Get English sentences (free download)';
+  if (look.sub) two.innerHTML = en ? `<span class="duo-en" lang="en">${esc(en)}</span>` : waits ? '<i>…</i>' : `<i>Word by word:</i> ${list.filter((u) => u.a?.pos !== 'art').map((u) => { const m = u.a && u.a.pos !== 'name' && u.a.pos !== 'num' ? { code: 'en', text: meant(u).en } : { code: 'de', text: u.printed }; return `<span data-g="${u.id}" lang="${m.code}" dir="auto">${esc(brief(m.text))}</span>`; }).join(' · ')}`;
+  two.scrollLeft = 0; two.classList.toggle('is-en', !!en);
+  const first = list.find((u) => u.a && u.a.pos !== 'art') || list[0], now = R.units[R.duo];
+  if (now && list.includes(now)) duoWord(now); else if (first) duoWord(first); else one.innerHTML = `<b lang="de">${esc(s.text)}</b>`;
+  document.body.style.setProperty('--duo', `${d.offsetHeight + 8}px`);
+  if (look.sub && V.items[V.i + 1] && T.state === 'ready') { const n = V.items[V.i + 1]; if (!R.raw?.en?.[n.text] && /\s/.test(n.text)) T.get(n.text); } // the next sentence is ready when the voice gets there
 }
 function duoWord(u) {
   const d = $('#duo1'); R.duo = u.id; if (!d || $('#duo').hidden) return; const m = u.a && mine(u);
@@ -614,8 +629,8 @@ function options() {
   const old = $('.menu'); if (old) { old.remove(); return; }
   const m = document.createElement('div'); m.className = 'menu card'; m.innerHTML = (pack() ? `<b>${esc(R.file.name)}</b><span class="muted small">${R.pdf.numPages} pages, attached to your account</span><button data-o="clear">${icon('eraser', 15)} Clear my drawing on this page</button>` : `<b class="fname">${esc(R.file.name)}</b><span class="muted small">${mb(R.file.size)}, on this device only</span>
     <button data-o="change">${icon('library', 15)} Change this PDF</button><button data-o="all">${icon('layers', 15)} Read all pages now</button><button data-o="shift">${icon('sync', 15)} Page numbers do not match</button><button data-o="clear">${icon('eraser', 15)} Clear my drawing on this page</button><button data-o="remove">${icon('x', 15)} Remove this PDF from the device</button><div class="small muted" id="allp"></div>`)
-    + `<fieldset class="mlook"><legend>While reading</legend>${[['hide', 'Hide the menus by themselves'], ...(small() ? [['list', 'Open the word list when I tap a word'], ['two', 'Two lines of meaning while reading aloud']] : [])].map(([k, t]) => `<label><input type="checkbox" data-look="${k}" ${look[k] ? 'checked' : ''}> <span>${t}</span></label>`).join('')}</fieldset>`;
-  m.onchange = (ev) => { const k = ev.target.dataset.look; if (k) { setLook(k, ev.target.checked); if (k === 'two') drawDuo(); } };
+    + `<fieldset class="mlook"><legend>While reading</legend>${[['hide', 'Hide the menus by themselves'], ['split', 'Take long words apart'], ...(small() ? [['list', 'Open the word list when I tap a word']] : []), ['sub', 'English subtitle while reading aloud'], ['two', 'Meaning of each word while reading aloud']].map(([k, t]) => `<label><input type="checkbox" data-look="${k}" ${look[k] ? 'checked' : ''}> <span>${t}</span></label>`).join('')}</fieldset>`;
+  m.onchange = (ev) => { const k = ev.target.dataset.look; if (k) { setLook(k, ev.target.checked); if (k === 'two' || k === 'sub') drawDuo(); if (k === 'split') { hideTip(); drawPanel(); } } };
   $('.rtabs').append(m); const off = (ev) => { if (!m.contains(ev.target) && !ev.target.closest('#pmenu')) { m.remove(); document.removeEventListener('pointerdown', off); } }; setTimeout(() => document.addEventListener('pointerdown', off));
   m.onclick = async (ev) => {
     const o = ev.target.closest('[data-o]')?.dataset.o; if (!o) return;

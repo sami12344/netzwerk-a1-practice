@@ -5,8 +5,8 @@ import { $, toast, local } from './app.js';
 export const small = () => innerWidth <= 900;
 
 // ================================================================== what the learner chose, kept on this device
-/** hide: bars slide away. list: tapping a word opens the word list. two: two lines of meaning while reading aloud. */
-export const look = { hide: true, list: false, two: true, ...local.get('nw.look', {}) };
+/** hide: bars slide away. list: tapping a word opens the word list. two: the word being said, while reading aloud. sub: the sentence in English below it. split: long words are taken apart. */
+export const look = { hide: true, list: false, two: true, sub: true, split: true, ...local.get('nw.look', {}) };
 export function setLook(k, v) { look[k] = v; local.set('nw.look', look); if (k === 'hide') { body.toggle('pinned', !v); if (v) showBars(); else body.remove('quiet'); } }
 
 // ================================================================== the bars

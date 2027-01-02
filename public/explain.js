@@ -1,10 +1,14 @@
 // The word explanation used everywhere: books, transcripts and listening practice share one look and one behaviour.
 import { app, esc, icon, api, toast, speak, listen, lang, meaning } from './app.js';
 import { createLexicon, posLabel, formNote } from './lexicon.js';
+import { createParts } from './lexicon-parts.js';
+import { look } from './calmview.js';
 import { sayEnglish, sayBengali } from './sound.js';
 
-let lex = null, forVocab = null;
-export function lexicon() { if (!lex || forVocab !== app.vocab) { lex = createLexicon(app.vocab); forVocab = app.vocab; } return lex; }
+let lex = null, forVocab = null, split = null;
+export function lexicon() { if (!lex || forVocab !== app.vocab) { lex = createLexicon(app.vocab); split = createParts(lex); forVocab = app.vocab; } return lex; }
+/** The pieces of a long word, or null. The learner can switch this off. */
+export const partsOf = (u) => (look.split && u && u.a && u.key !== 'phrase' && lexicon() ? split(u.a) : null);
 
 const ART = { der: 'der', die: 'die', das: 'das' };
 /** Colour family of a word. Always shown together with a text label, never as the only signal. */
@@ -15,6 +19,29 @@ export const pluralText = (a) => (a.pos !== 'noun' ? '' : a.number === 'Pl' || a
 export const native = (a) => { const l = lang(); return l !== 'en' && l !== 'bn' && a.m && a.m[l] ? { code: l, text: a.m[l] } : { code: 'bn', text: a.bn }; };
 /** What the word means at this very place ("vor zwei Jahren": ago). Without a special case that is its general meaning. */
 export const meant = (u) => { const a = u.a, h = u.here, n = native(a); return { en: (h && h.en) || a.en, n: h && h.bn && n.code === 'bn' ? { code: 'bn', text: h.bn } : n, bn: (h && h.bn) || a.bn, special: !!h && h.en !== a.en }; };
+
+const bare = (a) => `${a.pos === 'noun' && a.article ? `${a.article.split('/')[0]} ` : ''}${a.lemma.replace(/\|/g, '')}`;
+const partSay = (p) => `${p.art ? `${p.art.split('/')[0]} ` : ''}${p.word}`;
+/** What the listen button of a long word says: every piece with its article, then the whole word. */
+export const partsSay = (u, ps) => [...ps.map(partSay), bare(u.a)].join('. ');
+function partText(p) {
+  const l = lang(), own = l === 'bn' ? p.bn : l !== 'en' && p.m ? p.m[l] : '';
+  return own ? `<span class="pt-o" lang="${l}" dir="auto">${esc(own)}</span> <span class="pt-e">${esc(p.en)}</span>` : `<span class="pt-o">${esc(p.en)}</span>`;
+}
+/**
+ * The long word as a diagram: the word cut into its pieces, a line from each piece to its box (article, dictionary form, meaning),
+ * and the lines meeting again above the whole word, which the caller puts underneath. With sound the boxes are buttons that say the piece.
+ */
+export function partsHtml(ps, sound) {
+  const col = (p, i) => {
+    const art = (p.art || '').split('/')[0], word = `${p.art ? `<span class="art-${art}">${esc(p.art)}</span> ` : ''}${esc(p.word)}${p.pos === 'prefix' ? '-' : ''}`;
+    const inner = `<span class="pt-w" lang="de">${word}</span> ${partText(p)}${p.plural ? ' <small>plural</small>' : ''}${p.sub ? ` <small class="pd-sub" lang="de">${p.sub.map((x) => `<span>${esc(x)}</span>`).join(' + ')}</small>` : ''}`;
+    return `<span class="pd-c t-${ART[art] || 'x'}"><span class="pd-s" lang="de" aria-hidden="true">${esc(i && !/-$/.test(ps[i - 1].piece) ? p.piece.toLowerCase() : p.piece)}${p.link ? `<i>${esc(p.link)}</i>` : ''}</span>${sound ? `<button type="button" class="pt" data-say="${esc(partSay(p))}" aria-label="Listen: ${esc(partSay(p))}, ${esc(p.en)}">${inner}${icon('vol', 15)}</button>` : `<span class="pt">${inner}</span>`}</span>`;
+  };
+  return `<span class="pd pd-${ps.length}">${ps.map(col).join('')}</span>`;
+}
+/** "The last word decides": only said where it is true for this word. */
+function rule(a, ps) { const p = ps.at(-1); return a.pos === 'noun' && p.art && !p.plural && a.article && p.art === a.article ? `<span class="pt-r">The last word decides the article: <span lang="de">${esc(partSay(p))}</span>, so <span lang="de">${esc(bare(a))}</span>.</span>` : a.pos === 'verb' ? '<span class="pt-r">In a sentence the first part often goes to the end.</span>' : ''; }
 
 /** Merges what the AI said about a sentence into the dictionary result: the contextual meaning wins, sounds come from the rules. */
 export function mergeAI(units, words, tokens) {
@@ -46,11 +73,13 @@ export function entryHtml(u, printed, id, { unsure = false, open = false } = {})
   }
   const w = meant(u), n = w.n, note = u.noteAI || formNote(u) || (a.pos === 'art' && u.note && u.note.en ? u.note : null), [pe, pb] = posLabel(a.pos === 'adv' ? 'adj' : a.pos), same = printed.replace(/[^\p{L}]/gu, '').toLowerCase() === a.lemma.replace(/[^\p{L}]/gu, '').toLowerCase();
   const plural = a.pos !== 'noun' ? '' : a.plural ? `Pl. <b class="art-pl">${esc(a.plural)}</b>${a.number === 'Pl' ? ' (always plural)' : ''}` : esc(pluralText(a));
+  const ps = partsOf(u);
   return `<div class="we t-${tone(a)} ${open ? 'on' : ''}" data-entry="${id}" tabindex="0">
     <div class="we-r"><div class="we-w"><span class="we-p" lang="de">${esc(printed)}</span>${a.pos === 'noun' || !same ? `<span class="we-b" lang="de">${head(a)}</span>` : ''}${plural ? `<span class="we-b" lang="de">${plural}</span>` : ''}</div>
       <div class="we-m"><span class="we-1" lang="${n.code}"${/^(ar|ur)$/.test(n.code) ? ' dir="rtl"' : ''}>${esc(n.text)}</span><span class="we-e">${esc(w.en)}</span></div>
       <div class="we-x">${listenB}${a.pos !== 'name' && a.pos !== 'num' ? `<button class="tiny-btn" data-save="${id}" aria-label="Save ${esc(a.lemma)} to my cards" title="Save to my cards">${icon('plus', 14)}</button>` : ''}</div></div>
     <dl class="we-t">
+      ${ps ? `<div class="we-ps"><dt>Parts</dt><dd>${partsHtml(ps, true)}<button type="button" class="pt pd-all" data-say="${esc(partsSay(u, ps))}" aria-label="Listen to the parts and the whole word"><span class="pt-w" lang="de">${head(a)}</span> <span class="pt-o">${esc(a.en)}</span>${icon('vol', 16)}</button>${rule(a, ps)}</dd></div>` : ''}
       <div><dt>Type</dt><dd>${esc(pe)} <span lang="bn">${esc(pb)}</span></dd></div>
       ${sound}
       ${n.code !== 'bn' ? `<div><dt lang="bn">বাংলা</dt><dd lang="bn">${esc(w.bn)}</dd></div>` : ''}
@@ -62,12 +91,13 @@ export function entryHtml(u, printed, id, { unsure = false, open = false } = {})
     ${a.source === 'worked out' || u.ai ? `<div class="we-n">${u.ai ? 'AI explanation for this sentence' : 'Worked out from its parts, not looked up'}</div>` : ''}
   </div>`;
 }
-/** Short text for the hover stamp. */
-export function tipHtml(u, printed) {
+/** Short text for the hover stamp. A long word first shows its pieces, then the whole. act: it can be tapped. */
+export function tipHtml(u, printed, act = false) {
   const a = u && u.a;
   if (!a) return `<b lang="de">${esc(printed)}</b><span>no entry yet</span>`;
   const { n, en } = meant(u), pl = a.pos === 'noun' ? pluralText(a) : '';
-  return `<b lang="de">${head(a)}</b>${pl ? `<span class="tip-pl" lang="de">Pl. ${esc(pl)}</span>` : ''}<span class="tip-m" lang="${n.code}">${esc(n.text)}</span><span>${esc(en)}</span>`;
+  const ps = partsOf(u);
+  return `${ps ? partsHtml(ps, act) : ''}<b lang="de">${head(a)}</b>${pl ? `<span class="tip-pl" lang="de">Pl. ${esc(pl)}</span>` : ''}<span class="tip-m" lang="${n.code}">${esc(n.text)}</span><span>${esc(en)}</span>`;
 }
 /** Saves a word as a flashcard; a word the course already teaches is marked for study instead of being copied. */
 export async function saveWord(u, printed, sentence, from) {

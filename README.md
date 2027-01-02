@@ -31,9 +31,10 @@
 
 **Kursbuch**
 - The page looks as printed. Tap or hover a word for its meaning in that sentence; words that belong together (*stehe … auf*, *zum Beispiel*) are explained together.
+- **Long words are taken apart**: tap *Geburtstagskalender* and a small diagram shows *der Geburtstag* + *der Kalender*, each with article, meaning and sound, and the lines meet again at the whole word. This can be switched off.
 - The panel beside the page lists the words sentence by sentence and scrolls with you. On a phone the meaning appears at the word itself, and the list opens only when you ask for it. One tap saves a word to your cards.
 - **Nothing in the way** (in both books): the menus slide away while you read, and a tap on an empty spot brings them back. Swipe to turn the page, pinch to enlarge it.
-- **Read aloud** (in both books): a German voice reads sentence by sentence, marks where it is and turns the pages by itself. Pause and go on at any time, change the speed, or start from any word you tap. On a phone two lines show the word being said and the sentence word by word.
+- **Read aloud** (in both books): a German voice reads sentence by sentence, marks where it is and turns the pages by itself. Pause and go on at any time, change the speed, or start from any word you tap. **Subtitles** show the word being said and the sentence in English; the CC button turns them off and on. English sentences come with an attached book, from the AI, or from the translator built into Chrome on a computer (on the device, free). Without any of these the sentence is explained word by word.
 - Audio buttons sit beside the listening exercises.
 
 **Übungsbuch**
@@ -87,7 +88,7 @@ The word list is not part of the repository; [data/README.md](data/README.md) de
 |---|---|
 | Frontend | Plain HTML, CSS and JavaScript modules, no framework |
 | Books | [PDF.js](https://mozilla.github.io/pdf.js/) and [Tesseract.js](https://tesseract.projectnaptha.com/), self-hosted; page analysis in `public/pagescan.js` and `layout.js`, reading aloud in `voice.js` |
-| Word meanings | `public/lexicon*.js`: finds the base form, separable verbs and compounds, then picks the meaning that fits the sentence |
+| Word meanings | `public/lexicon*.js`: finds the base form, separable verbs and compounds, takes long words apart, then picks the meaning that fits the sentence |
 | Search pages | 12 grammar guides, exam and study-plan pages in English and Bengali, a Bengali grammar page, sitemap and structured data, generated from `content/` by `npm run pages`. `npm run indexnow` announces them to Bing |
 | Shared rules | Test, grading, planning and timer rules are plain modules that are unit-tested outside the browser |
 | Backend | Express, deployed on Vercel as one function |
