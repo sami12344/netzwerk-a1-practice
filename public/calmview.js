@@ -6,7 +6,7 @@ export const small = () => innerWidth <= 900;
 
 // ================================================================== what the learner chose, kept on this device
 /** hide: bars slide away. list: tapping a word opens the word list. two: the word being said, while reading aloud. sub: the sentence in English below it. split: long words are taken apart. */
-export const look = { hide: true, list: false, two: true, sub: true, split: true, ...local.get('nw.look', {}) };
+export const look = { hide: true, list: false, two: true, sub: true, split: true, say: true, gram: true, ...local.get('nw.look', {}) };
 export function setLook(k, v) { look[k] = v; local.set('nw.look', look); if (k === 'hide') { body.toggle('pinned', !v); if (v) showBars(); else body.remove('quiet'); } }
 
 // ================================================================== the bars
@@ -28,7 +28,7 @@ export function showBars(ms = WAIT) {
 export function hideBars() {
   clearTimeout(timer); if (!on || !look.hide || body.contains('quiet')) return;
   body.add('quiet');
-  if (!working() && !body.contains('sheet-up') && !$('.has-duo') && !local.get('nw.barsHint', false)) { local.set('nw.barsHint', true); told = toast(matchMedia('(pointer: coarse)').matches ? 'Tap an empty spot for the menu. Swipe to turn the page, pinch to enlarge it.' : 'Click an empty spot, or move the mouse to the top, for the menu.', 6500); }
+  if (!working() && !body.contains('sheet-up') && !$('.has-duo') && !local.get('nw.barsHint', false)) { local.set('nw.barsHint', true); told = toast(matchMedia('(pointer: coarse)').matches ? 'Hold a finger on a sentence to see what it means. Swipe to turn the page. Tap an empty spot for the menu.' : 'Drag over a sentence to see what it means. For the menu, click an empty spot or move the mouse to the top.', 8000); }
 }
 /** Turning a page moves the scroll position back to the top. That is no reason to hide the bars someone is using. */
 export const steady = () => { from = $('#pscroll')?.scrollTop || 0; };
@@ -98,7 +98,7 @@ export function wireTurns(box, sheet, { can, turn, hint }) {
     clearTimeout(idle); idle = setTimeout(() => { sum = 0; hint(0); }, 900);
     if (Math.abs(sum) >= 320) { sum = 0; armed = false; clearTimeout(idle); hint(0); turn(way, 'pull'); }
   }, { passive: true });
-  return { back };
+  return { back, drop };
 }
 
 /**

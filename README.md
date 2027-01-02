@@ -24,6 +24,7 @@
 | Nobody says whether a workbook answer is right | Answers are checked line by line, with the reason for each mistake |
 | A mistake is corrected once and forgotten | Every wrong answer stays in a log until you say you understand it |
 | Three books, audio and no order | One plan that fits your finish date and your minutes per day |
+| Grammar is spread over 12 chapters and boxes in the margin | 34 short lessons from zero, and the sentences in the books show which of them they use |
 
 ## The three books
 
@@ -32,6 +33,8 @@
 **Kursbuch**
 - The page looks as printed. Tap or hover a word for its meaning in that sentence; words that belong together (*stehe … auf*, *zum Beispiel*) are explained together.
 - **Long words are taken apart**: tap *Geburtstagskalender* and a small diagram shows *der Geburtstag* + *der Kalender*, each with article, meaning and sound, and the lines meet again at the whole word. This can be switched off.
+- **Tap a word and hear it.** Its card also says what the word does in this sentence, for example why it is *den* and not *der*.
+- **Whole sentences** (in both books): drag over a sentence with the mouse, or hold a finger on it, and its meaning, its grammar and a Listen button open beside it.
 - The panel beside the page lists the words sentence by sentence and scrolls with you. On a phone the meaning appears at the word itself, and the list opens only when you ask for it. One tap saves a word to your cards.
 - **Nothing in the way** (in both books): the menus slide away while you read, and a tap on an empty spot brings them back. Swipe to turn the page, pinch to enlarge it.
 - **Read aloud** (in both books): a German voice reads sentence by sentence, marks where it is and turns the pages by itself. Pause and go on at any time, change the speed, or start from any word you tap. **Subtitles** show the word being said and the sentence in English; the CC button turns them off and on. English sentences come with an attached book, from the AI, or from the translator built into Chrome on a computer (on the device, free). Without any of these the sentence is explained word by word.
@@ -47,6 +50,11 @@
 - Cards and a searchable list for all 1,976 numbered entries, with colour-coded articles, plural, pronunciation, usage and an example.
 - Tests on any range: multiple choice, short answer, writing or mixed, with feedback after every answer.
 - A card counts as studied after a deliberate answer, never because it was opened.
+
+**Grammar**
+- All the grammar of A1 in **34 short lessons** and six steps, for someone who starts with nothing: the idea in two or three sentences (English and Bengali), the sentence as coloured boxes, a table, examples with sound, a memory aid, the typical mistake, a tip for the exam and four questions.
+- **Mind map** of the whole of A1, everything **on one page** (six sheets when printed), and **mixed tests** that ask more often what went wrong.
+- **In the books:** the *Grammar* section of the panel lists the lessons that occur on the open page and marks the words in each sentence. This is worked out by rules in the browser ([grammar-find.js](public/grammar-find.js)), without AI, so it is quick and sends nothing anywhere. In rare cases, mostly in headings and word lists, a hint can be wrong.
 
 **Everything together**
 - **Plan:** choose a finish date, minutes per day and study days. The plan adapts when you are early or late, and says so when a date is not realistic.
@@ -89,6 +97,7 @@ The word list is not part of the repository; [data/README.md](data/README.md) de
 | Frontend | Plain HTML, CSS and JavaScript modules, no framework |
 | Books | [PDF.js](https://mozilla.github.io/pdf.js/) and [Tesseract.js](https://tesseract.projectnaptha.com/), self-hosted; page analysis in `public/pagescan.js` and `layout.js`, reading aloud in `voice.js` |
 | Word meanings | `public/lexicon*.js`: finds the base form, separable verbs and compounds, takes long words apart, then picks the meaning that fits the sentence |
+| Grammar | `public/grammar-course.js`: the 34 lessons. `grammar-find.js`: rules that recognise them in a sentence, measured on both books before each change |
 | Search pages | 12 grammar guides, exam and study-plan pages in English and Bengali, a Bengali grammar page, sitemap and structured data, generated from `content/` by `npm run pages`. `npm run indexnow` announces them to Bing |
 | Shared rules | Test, grading, planning and timer rules are plain modules that are unit-tested outside the browser |
 | Backend | Express, deployed on Vercel as one function |

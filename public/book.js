@@ -1,9 +1,11 @@
 // Kursbuch and Übungsbuch: the learner's own PDF next to an explanation of every word, with typing, drawing and checked exercises.
-import { app, $, $$, esc, icon, api, toast, view, calm, loading, typing, local, loadBooks, lang } from './app.js';
+import { app, $, $$, esc, icon, api, toast, view, calm, loading, typing, local, loadBooks, lang, langInfo, speak } from './app.js';
 import { idb, fingerprint } from './db.js';
 import { openPdf, renderPage, readPage, cancelBackground, whichBook, forgetPages } from './ocr.js';
 import { buildPage, mergePasses, normaliseMarks, moreMarks, BOOKS, chapterOfPage, partOfPage, partLabel } from './layout.js';
-import { lexicon, entryHtml, tipHtml, mergeAI, saveWord, tone, meant, head, partsOf, partsSay } from './explain.js';
+import { lexicon, entryHtml, tipHtml, mergeAI, saveWord, tone, meant, head, partsOf, partsSay, grammar, wordGrammar } from './explain.js';
+import { createGrammarPanel, chips } from './grammar-panel.js';
+import { createPick } from './pick.js';
 import { labels } from './tasks.js';
 import { createHelp } from './aihelp.js';
 import { createExercises } from './exercises.js';
@@ -61,7 +63,7 @@ export async function renderBook(bookId, params) {
   shell(); startBars();
   await show(Math.min(Math.max(want, 1), last), params.get('w') ? Number(params.get('w')) : null, params.get('ex'));
 }
-export function leaveBook() { V.stop(); stopBars(); document.body.classList.remove('reading'); if (R.dirty) save(); clearTimeout(R.saveT); hideTip(); cancelBackground(); R.page = 0; app.bookKeys = null; }
+export function leaveBook() { V.stop(); stopBars(); document.body.classList.remove('reading'); if (R.dirty) save(); clearTimeout(R.saveT); hideTip(); cancelBackground(); R.page = 0; app.bookKeys = null; R.life?.abort(); }
 
 /** Choosing a PDF, for the first time or (old) instead of the one in use. The old one stays until the learner has seen the new pages and said yes. */
 function intro(error = '', old = null) {
@@ -146,7 +148,7 @@ async function checkPdf(rec, pdf, old) {
 
 // ================================================================== frame
 function shell() {
-  R.mode = 'read';
+  R.mode = 'read'; R.life?.abort(); R.life = new AbortController();
   view.innerHTML = `<div class="reader" id="reader" data-mode="read" data-book="${R.book}">
     <div class="rbar" role="toolbar" aria-label="Book tools">
       <div class="rgroup"><button class="ib" id="pprev" aria-label="Previous page">${icon('left', 18)}</button><label class="pno"><span class="sr">Page</span><input type="number" id="pno" inputmode="numeric"></label><button class="ib" id="pnext" aria-label="Next page">${icon('right', 18)}</button>
@@ -164,7 +166,7 @@ function shell() {
         <div class="pfoot"><button class="btn small ghost" id="fprev"></button><button class="btn small ghost" id="fnext"></button></div></div>
       <aside class="rpanel" id="rpanel" aria-label="Explanations">
         <button class="grab" id="grab" aria-label="Open or close the explanations" aria-expanded="false"><span></span></button>
-        <div class="rtabs"><div class="seg small-seg" role="tablist"><button role="tab" data-tab="words" class="on" aria-selected="true">${icon('learn', 15)} Words</button><button role="tab" data-tab="ex" aria-selected="false">${icon('check', 15)} Exercises <span id="exn"></span></button><button role="tab" data-tab="ai" aria-selected="false">${icon('spark', 15)} AI help</button></div><span class="grow"></span>${pack() ? '' : `<button class="btn small ghost pfile2" data-change aria-label="Change PDF">${icon('library', 15)}<span> PDF</span></button>`}<button class="ib" id="ptall" aria-label="Make this taller" title="Make this taller">${icon('up', 18)}</button><button class="ib" id="pmenu" aria-label="Book options" aria-haspopup="true">${icon('settings', 17)}</button></div>
+        <div class="rtabs"><div class="seg small-seg" role="tablist"><button role="tab" data-tab="words" class="on" aria-selected="true">${icon('learn', 15)} Words</button><button role="tab" data-tab="ex" aria-selected="false">${icon('check', 15)} Exercises <span id="exn"></span></button><button role="tab" data-tab="gram" aria-selected="false">${icon('layers', 15)} Grammar</button><button role="tab" data-tab="ai" aria-selected="false">${icon('spark', 15)} AI</button></div><span class="grow"></span>${pack() ? '' : `<button class="btn small ghost pfile2" data-change aria-label="Change PDF">${icon('library', 15)}<span> PDF</span></button>`}<button class="ib" id="ptall" aria-label="Make this taller" title="Make this taller">${icon('up', 18)}</button><button class="ib" id="pmenu" aria-label="Book options" aria-haspopup="true">${icon('settings', 17)}</button></div>
         <div class="pbody" id="pbody"></div>
       </aside>
       <div class="voice" id="voice"><button class="btn vgo" id="vgo" aria-label="Read aloud" title="Read aloud">${icon('vol', 20)} <span>Read aloud</span></button>
@@ -178,7 +180,7 @@ function shell() {
       <div class="duo" id="duo" hidden><button class="duo-t" id="duot" title="Open the word list"><span class="duo-1" id="duo1"></span><span class="duo-2" id="duo2"></span></button><button class="ib" id="duox" aria-label="Turn the subtitles off">${icon('x', 16)}</button><button class="duo-get" id="duog" hidden></button></div>
       <div class="pflash" id="pflash" role="status"></div><div class="pull" id="pull" aria-hidden="true"></div>
       <span class="rsave small muted" id="rsave" role="status"></span>
-    </div><div class="stamp-tip" id="tip" role="tooltip" hidden></div></div>`;
+    </div><div class="stamp-tip" id="tip" role="tooltip" hidden></div><div class="pickc" id="pick" role="dialog" aria-label="The sentence you chose" hidden></div></div>`;
   R.ink = new Ink($('#ink'), [], (s) => { R.data.ink = s; touch(); });
   $('#pprev').onclick = () => show(R.page - 1); $('#pnext').onclick = () => show(R.page + 1); $('#fprev').onclick = () => turn(-1); $('#fnext').onclick = () => turn(1);
   for (const q of ['#pno', '#pch']) $(q).onchange = (ev) => { ev.target.blur(); show(Number(ev.target.value)); };
@@ -190,11 +192,12 @@ function shell() {
   $('#pdone').onclick = finishPage; $$('[data-change]').forEach((b) => { b.onclick = change; }); $('#pmenu').onclick = options;
   $$('[data-tab]').forEach((b) => { b.onclick = () => { tab(b.dataset.tab); }; });
   $('#grab').onclick = () => sheet(!$('#rpanel').classList.contains('up')); $('#ptall').onclick = () => sheet(true, !tall());
-  wireWords(); wireVoice(); wireSheet();
+  wireWords(); wireVoice(); wireSheet(); pick.wire();
   R.turns = wireTurns($('#pscroll'), $('#sheetp'), { can: (el) => R.mode !== 'draw' && !el.closest?.('input, textarea, select'), turn, hint: pullHint });
-  wirePinch($('#pscroll'), $('#sheetp'), { zoom: () => R.zoom, set: zoomAt, begin: () => { R.ink.cancel(); hideTip(); } });
+  wirePinch($('#pscroll'), $('#sheetp'), { zoom: () => R.zoom, set: zoomAt, begin: () => { R.ink.cancel(); hideTip(); pick.close(); } });
   app.keys = (ev) => {
     if (typing(ev)) return;
+    if (ev.key === 'Escape' && pick.open) { pick.close(); return; }
     if (ev.key === 'Escape' && small() && sheetUp()) { sheet(false); return; }
     if (ev.key === ' ' && V.state !== 'off' && !ev.target.closest?.('button, select, a, [data-entry]')) { ev.preventDefault(); V.toggle(); return; }
     if (ev.key === 'PageDown' || (ev.key === 'ArrowRight' && document.activeElement !== $('#wlayer'))) { ev.preventDefault(); show(R.page + 1); } else if (ev.key === 'PageUp' || (ev.key === 'ArrowLeft' && document.activeElement !== $('#wlayer'))) { ev.preventDefault(); show(R.page - 1); }
@@ -204,7 +207,7 @@ function shell() {
   let last = 0; R.ro = new ResizeObserver(() => { const w = $('#pscroll')?.clientWidth || 0; if (w && Math.abs(w - last) > 2) { last = w; clearTimeout(R.rt); R.rt = setTimeout(() => R.page && paint(), 120); } }); R.ro.observe($('#pscroll'));
 }
 function mode(m) {
-  R.mode = m; $('#reader').dataset.mode = m; hideTip(); R.ink.enable(m === 'draw');
+  R.mode = m; $('#reader').dataset.mode = m; hideTip(); pick.close(); R.ink.enable(m === 'draw');
   $$('#modes [data-m]').forEach((b) => { const on = b.dataset.m === m; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
   if (m !== 'read' && R.tab !== 'ex') { if (small()) { R.tab = 'ex'; tabs(); drawPanel(); } else tab('ex'); } // on a phone the page stays free to write on
   if (m !== 'read' && small()) sheet(false);
@@ -216,7 +219,7 @@ const sheetUp = () => !!$('#rpanel')?.classList.contains('up');
 function sheet(up, tall = false) {
   const p = $('#rpanel'); if (!p) return; p.classList.toggle('up', up); document.body.classList.toggle('sheet-up', up); document.body.classList.toggle('sheet-tall', up && tall); $('#grab').setAttribute('aria-expanded', up);
   const b = $('#ptall'); if (b) { b.innerHTML = icon(up && tall ? 'down' : 'up', 18); b.setAttribute('aria-label', up && tall ? 'Make this smaller' : 'Make this taller'); b.title = b.getAttribute('aria-label'); }
-  if (up) { noHint(); hideTip(); hideBars(); }
+  if (up) { noHint(); hideTip(); pick.close(); hideBars(); }
 }
 const tall = () => document.body.classList.contains('sheet-tall');
 /** The sheet follows a finger on its upper edge. */
@@ -283,7 +286,7 @@ export async function show(p, word = null, ex = null, atEnd = false) {
   if (!has(p)) { const i = $('#pno'); if (i) i.value = R.page; return; }
   const seq = ++R.seq; V.hush(); if (R.dirty) await save();
   if (seq !== R.seq) return;
-  R.page = p; R.sel = null; R.units = []; R.pg = null; R.open = null; hideTip(); V.load([]); V.lines = null; // reading goes on by itself once the words of the new page are there
+  R.page = p; R.sel = null; R.units = []; R.pg = null; R.open = null; hideTip(); pick.close(); gpanel.at = null; V.load([]); V.lines = null; // reading goes on by itself once the words of the new page are there
   local.set(`nw.page.${R.book}`, p); history.replaceState(null, '', `#/${route(R.book)}?p=${p}`);
   $('#pno').value = p; const part = B().parts.filter(([, a]) => a <= p).at(-1); $('#pch').value = part ? part[1] : B().parts[0][1];
   $('#wlayer').innerHTML = ''; $('#flayer').innerHTML = ''; $('#pload').hidden = false; $('#pbody').innerHTML = loading('Reading this page…'); $('#exn').textContent = ''; $('#rsave').textContent = ''; $('#pscroll').scrollLeft = 0; $('#pscroll').scrollTop = atEnd ? $('#pscroll').scrollHeight : 0; steady(); flash();
@@ -359,22 +362,25 @@ function numbers() {
 // ================================================================== hovering, tapping, scrolling both ways
 function wireWords() {
   const layer = $('#wlayer');
-  layer.addEventListener('pointerover', (ev) => { const w = ev.target.closest('.w'); if (w && ev.pointerType !== 'touch' && R.mode === 'read') tip(w); });
+  layer.addEventListener('pointerover', (ev) => { const w = ev.target.closest('.w'); if (w && ev.pointerType !== 'touch' && R.mode === 'read' && !pick.busy && !pick.open) tip(w); });
   layer.addEventListener('pointerout', (ev) => { if (ev.target.closest('.w')) hideTip(); });
   layer.addEventListener('click', (ev) => {
+    if (pick.just()) return; // the end of a drag is not a tap
     const a = ev.target.closest('[data-aud]');
     if (a) { audio(a.dataset.aud); return; }
-    const x = ev.target.closest('[data-exno]'); if (x) { hideTip(); R.open = x.dataset.exno; tab('ex'); focusEx(R.open); return; }
+    // the finger area of an exercise number is larger than the number; where it lies over a word, the word is meant
+    let x = ev.target.closest('[data-exno]'), over = null; if (x) { const r = x.getBoundingClientRect(); if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) { over = document.elementsFromPoint(ev.clientX, ev.clientY).find((e) => e.classList.contains('w')); if (over) x = null; } }
+    if (x) { hideTip(); R.open = x.dataset.exno; tab('ex'); focusEx(R.open); return; }
     if (R.mode === 'type') { addText(ev); return; }
-    const w = ev.target.closest('.w');
-    if (w) { select(R.byWord.get(Number(w.dataset.w)), true); if (small() ? !sheetUp() || R.tab !== 'words' : ev.pointerType === 'touch') tip(w); if (small()) hideBars(); } else emptySpot();
+    const w = over || ev.target.closest('.w');
+    if (w) { pick.close(); select(R.byWord.get(Number(w.dataset.w)), true); sayWord(R.units[R.sel]); if (small() ? !sheetUp() || R.tab !== 'words' : ev.pointerType === 'touch') tip(w); if (small()) hideBars(); } else emptySpot();
   });
   $('#pscroll').addEventListener('click', (ev) => { if (ev.target === ev.currentTarget && R.mode === 'read') emptySpot(); });
   $('#tip').addEventListener('click', tipClick);
   layer.addEventListener('keydown', (ev) => {
     if (!R.units.length || R.mode !== 'read') return;
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
-    if (step) { ev.preventDefault(); ev.stopPropagation(); select(Math.min(R.units.length - 1, Math.max(0, R.sel == null ? 0 : R.sel + step)), true, true); } else if (ev.key === 'Escape') { select(null); hideTip(); }
+    if (step) { ev.preventDefault(); ev.stopPropagation(); select(Math.min(R.units.length - 1, Math.max(0, R.sel == null ? 0 : R.sel + step)), true, true); } else if (ev.key === 'Escape') { select(null); hideTip(); pick.close(); } else if (ev.key === 'Enter' && R.units[R.sel]) { ev.preventDefault(); pick.word(R.units[R.sel].w[0]); }
   });
   $('#pscroll').addEventListener('scroll', hideTip, { passive: true });
   const body = $('#pbody');
@@ -385,7 +391,7 @@ function wireWords() {
 }
 /** A tap beside the words first closes what is open; with nothing open it brings the bars and sends them away again. */
 function emptySpot() {
-  const open = !$('#tip').hidden && small(), up = small() && sheetUp(); select(null); hideTip();
+  const open = pick.open || (!$('#tip').hidden && small()), up = small() && sheetUp(); select(null); hideTip(); pick.close();
   if (up) sheet(false); else if (!open) { if (barsOut()) hideBars(); else showBars(); }
 }
 /** The buttons in the meaning beside a tapped word. */
@@ -393,16 +399,57 @@ function tipClick(ev) {
   const b = ev.target.closest('button'), u = R.units[R.sel]; if (!u || (b && b.dataset.say)) return;
   if (b?.dataset.tip === 'save') { saveWord(u, u.printed, R.pg.sentences[u.s].text, `${B().name}, p. ${R.page}`); return; }
   if (b?.dataset.tip === 'read') { hideTip(); readFrom(u.id); return; }
+  if (b?.dataset.tip === 'gram') { openGrammar(b.dataset.l, u.s); return; }
+  if (b?.dataset.tip === 'sent') { pick.word(u.w[0]); return; }
   openList(u.id);
 }
 /** Opens the word list at one word. */
 function openList(id) { if (small()) sheet(true); select(id, false); }
+/** A tapped word is said aloud. While the book is being read, the voice goes on undisturbed. */
+function sayWord(u) { if (u && look.say && V.state !== 'play') speak(u.printed.replace(/ … /g, ' ')); }
+/** Marks words on the page and brings them into view. */
+function seeWords(list) {
+  $$('.w.on').forEach((n) => n.classList.remove('on')); if (!list || !list.length) return; list.forEach((i) => $(`.w[data-w="${i}"]`)?.classList.add('on'));
+  const f = list.map((i) => $(`.w[data-w="${i}"]`)).find(Boolean); if (!f) return; const c = $('#pscroll'), r = f.getBoundingClientRect(), k = c.getBoundingClientRect();
+  c.scrollTo({ top: c.scrollTop + r.top - k.top - k.height * (small() && sheetUp() ? 0.16 : 1 / 3), behavior: calm() ? 'auto' : 'smooth' });
+}
+
+// ================================================================== grammar and whole sentences
+/** The grammar of a sentence, worked out once for each page. */
+function gram(s) { s.toks ||= s.words.map((i) => R.pg.words[i].t); return (s.g ||= grammar(s.toks, s.words.map((i) => R.pg.words[i].k))); }
+const gpanel = createGrammarPanel({ R, gram, chapter: () => chapterOfPage(R.book, R.page), show: (s, w) => seeWords(s && w.map((i) => s.words[i])) });
+function openGrammar(id, si) { gpanel.go(id, si); tab('gram'); const s = R.pg.sentences[si], g = s && gram(s).points.filter((p) => p.id === id); if (g?.length) seeWords([...new Set(g.flatMap((p) => p.w))].map((i) => s.words[i])); }
+const linesNow = () => { if (!V.lines) voiceLines(); return V.lines; };
+const sentsOf = (l) => R.pg.sentences.filter((s) => s === l || s.words.some((i) => l.words.includes(i)));
+/** A chosen sentence in the learner's language and in English. Until there is a translation its words are explained one by one. */
+function pickMeaning(l) {
+  const list = R.units.filter((u) => u.w.some((i) => l.words.includes(i))), ai = list.length && R.ai[R.pg.sentences[list[0].s].text], en = english(l, ai, list), c = lang();
+  let own = c === 'bn' ? ai?.bn : null;
+  if (c !== 'en' && !own) { if (O?.pair.targetLanguage !== c) O = new Subtitles(() => pick.draw(), globalThis, c); O.check(); own = O.get(l.text); }
+  if (!en) T.check();
+  return `${own ? `<p class="pk-own" lang="${c}" dir="auto">${esc(own)}</p>` : ''}${en ? `<p class="pk-en" lang="en">${esc(en)}</p>` : T.state === 'ready' && en == null ? '<p class="pk-en">…</p>' : `<p class="pk-w"><i>Word by word:</i> ${wordByWord(list)}</p>`}`;
+}
+/** What the browser can still load to translate the chosen sentences, offered once. */
+const pickMore = (l) => { const asks = (t) => t && (t.state === 'ask' || t.state === 'load'), en = asks(T) && l.some((x) => !R.raw?.en?.[x.text] && /\s/.test(x.text)); return (en ? getButton(T, 'en', 'English sentence') : '') + (lang() !== 'en' && O?.pair.targetLanguage === lang() && asks(O) ? getButton(O, 'own', `Also in ${langInfo(lang()).native}`) : ''); };
+let O = null;
+const getButton = (t, k, label) => `<button class="link small" data-get="${k}" ${t.state === 'load' ? 'disabled' : ''}>${t.state === 'load' ? `Chrome is loading its translator${t.part ? `, ${Math.round(t.part * 100)} %` : ' …'}` : `${esc(label)} (free download)`}</button>`;
+const pick = createPick({
+  R, covered, lines: linesNow, meaning: pickMeaning, extra: (l) => pickMore(l) + (look.gram ? [...new Set(l.flatMap(sentsOf))].slice(0, 3).map((s) => chips(s, gram(s).points)).join('') : ''),
+  begin: () => { hideTip(); select(null); R.turns?.drop(); noHint(); if (small()) { hideBars(); if (sheetUp()) sheet(false); } },
+  act: (what, l, b) => {
+    const u = R.units[R.byWord.get(l[0].words.find((i) => R.byWord.has(i)))];
+    if (what === 'lesson') { openGrammar(b.dataset.lesson, Number(b.closest('[data-gs]').dataset.gs)); return; }
+    if (what === 'get') { (b.dataset.get === 'en' ? T : O).start(); return; }
+    if (!u) return; pick.close(); if (what === 'read') readFrom(u.id); else { if (small()) sheet(true); R.tab = 'words'; tabs(); drawPanel(); const e = $(`.sent[data-s="${u.s}"]`); if (e) { e.classList.add('on'); glide($('#pbody'), e.offsetTop - $('#pbody').offsetTop - 8); } seeWords(l.flatMap((x) => x.words)); }
+  },
+});
 function tip(el) {
   const u = R.units[R.byWord.get(Number(el.dataset.w))], t = $('#tip'), ps = partsOf(u); if (!u) return;
   $$('.w.hov').forEach((x) => x.classList.remove('hov')); u.w.forEach((i) => $(`.w[data-w="${i}"]`)?.classList.add('hov'));
   const act = small() && R.byWord.get(Number(el.dataset.w)) === R.sel, keep = u.a && u.a.pos !== 'name' && u.a.pos !== 'num';
   t.className = `stamp-tip t-${tone(u.a)} ${act ? 'act' : ''} ${ps ? 'has-pd' : ''}`; t.setAttribute('role', act ? 'group' : 'tooltip'); t.hidden = false;
-  t.innerHTML = tipHtml(u, u.printed, act) + (act ? `<span class="tip-b"><button data-say="${esc(ps ? partsSay(u, ps) : u.printed.replace(/ … /g, ' '))}" aria-label="Listen" title="Listen">${icon('vol', 19)}</button>${lineOf(u.id, true) >= 0 ? `<button data-tip="read" aria-label="Read aloud from here" title="Read aloud from here">${icon('play', 18)}</button>` : ''}${keep ? `<button data-tip="save" aria-label="Save to my cards" title="Save to my cards">${icon('plus', 19)}</button>` : ''}<button data-tip="list">More</button></span>` : '');
+  const g = look.gram && u.a && !['name', 'num'].includes(u.a.pos) ? wordGrammar(gram(R.pg.sentences[u.s]).points, u.at, 1).find((p) => p.rank < 3) : null;
+  t.innerHTML = tipHtml(u, u.printed, act, g) + (act ? `<span class="tip-b"><button data-say="${esc(ps ? partsSay(u, ps) : u.printed.replace(/ … /g, ' '))}" aria-label="Listen" title="Listen">${icon('vol', 19)}</button>${lineOf(u.id, true) >= 0 ? `<button data-tip="read" aria-label="Read aloud from here" title="Read aloud from here">${icon('play', 18)}</button>` : ''}${keep ? `<button data-tip="save" aria-label="Save to my cards" title="Save to my cards">${icon('plus', 19)}</button>` : ''}<button data-tip="sent" title="The whole sentence">Sentence</button><button data-tip="list">More</button></span>` : '');
   const r = el.getBoundingClientRect(), b = t.getBoundingClientRect(); let y = r.top - b.height - 10; if (y < covered() + 6) y = Math.min(r.bottom + 10, innerHeight - b.height - 8);
   t.style.left = `${Math.max(8, Math.min(innerWidth - b.width - 8, r.left + r.width / 2 - b.width / 2))}px`; t.style.top = `${y}px`;
 }
@@ -466,7 +513,9 @@ function voiceState(s) {
   awake(s === 'play'); hereButton(); drawDuo();
 }
 /** The English of a sentence: it comes with the attached book, or from the AI, or from the translator of the browser. A line with a single word needs only the dictionary. */
-const T = new Subtitles(() => drawDuo());
+const T = new Subtitles(() => { drawDuo(); pick.draw(); });
+/** The words of a sentence with their meanings, for as long as the whole sentence has no translation. */
+const wordByWord = (list) => list.filter((u) => u.a?.pos !== 'art').map((u) => { const m = u.a && u.a.pos !== 'name' && u.a.pos !== 'num' ? { code: 'en', text: meant(u).en } : { code: 'de', text: u.printed }; return `<span data-g="${u.id}" lang="${m.code}" dir="auto">${esc(brief(m.text))}</span>`; }).join(' · ');
 const english = (s, ai, list) => { const w = list.filter((u) => u.a?.pos !== 'art'), a = w.length === 1 && w[0].a; return R.raw?.en?.[s.text] || ai?.en || (a && a.pos !== 'name' && a.pos !== 'num' ? plain(meant(w[0]).en) : null) || T.get(s.text); };
 /** Marks the sentence that is being read, on the page and in the word list, and keeps it in view. */
 function voiceLine(i) {
@@ -503,7 +552,7 @@ function drawDuo() {
   const one = $('#duo1'), two = $('#duo2'), get = $('#duog'), waits = T.state === 'ready' && en == null;
   one.hidden = !look.two; two.hidden = !look.sub; get.hidden = !ask; get.disabled = T.state === 'load';
   get.textContent = T.state === 'load' ? `Chrome is loading its translator${T.part ? `, ${Math.round(T.part * 100)} %` : ' …'}` : 'Get English sentences (free download)';
-  if (look.sub) two.innerHTML = en ? `<span class="duo-en" lang="en">${esc(en)}</span>` : waits ? '<i>…</i>' : `<i>Word by word:</i> ${list.filter((u) => u.a?.pos !== 'art').map((u) => { const m = u.a && u.a.pos !== 'name' && u.a.pos !== 'num' ? { code: 'en', text: meant(u).en } : { code: 'de', text: u.printed }; return `<span data-g="${u.id}" lang="${m.code}" dir="auto">${esc(brief(m.text))}</span>`; }).join(' · ')}`;
+  if (look.sub) two.innerHTML = en ? `<span class="duo-en" lang="en">${esc(en)}</span>` : waits ? '<i>…</i>' : `<i>Word by word:</i> ${wordByWord(list)}`;
   two.scrollLeft = 0; two.classList.toggle('is-en', !!en);
   const first = list.find((u) => u.a && u.a.pos !== 'art') || list[0], now = R.units[R.duo];
   if (now && list.includes(now)) duoWord(now); else if (first) duoWord(first); else one.innerHTML = `<b lang="de">${esc(s.text)}</b>`;
@@ -530,6 +579,7 @@ function drawPanel() {
   $('#pbody').classList.remove('is-ai');
   if (R.tab === 'ex') { exercises.draw(); return; }
   if (R.tab === 'ai') { help.draw(); return; }
+  if (R.tab === 'gram') { gpanel.draw(); return; }
   const body = $('#pbody'), n = R.pg.sentences.length;
   if (!n) { body.innerHTML = `<div class="empty">${icon('eye', 26)}<p>No readable text on this page. It may be a picture page.</p></div>`; return; }
   const todo = R.pg.sentences.filter((s) => !R.ai[s.text]).length, unsure = R.pg.words.filter((w) => w.unsure).length;
@@ -544,21 +594,23 @@ function drawPanel() {
   if (help.on() && help.agreed() && todo && local.get('nw.aiAuto', false) && !R.busyAI) translate(R.pg.sentences);
 }
 function sentence(s) {
-  const ai = R.ai[s.text];
+  const ai = R.ai[s.text], ls = ai || !R.raw?.en ? [] : linesNow().filter((l) => l.words.some((i) => s.words.includes(i))), en = ls.length && ls.every((l) => R.raw.en[l.text] && l.words.every((i) => s.words.includes(i))) ? ls.map((l) => R.raw.en[l.text]).join(' ') : '', pts = look.gram ? gram(s).points : null;
   return `<div class="sent" data-s="${s.i}"><div class="sde"><span lang="de">${esc(s.text)}</span><button class="listen tiny" data-say="${esc(s.text)}" aria-label="Listen to the sentence">${icon('vol')}</button><button class="listen tiny" data-asks="${s.i}" aria-label="Ask the AI about this sentence" title="Ask the AI about this sentence">${icon('spark')}</button></div>
-    ${ai ? `<div class="str"><p lang="bn">${esc(ai.bn)}</p><p>${esc(ai.en)}</p>${ai.uncertain ? '<p class="warnline small">The scan was hard to read here, so this translation may be incomplete.</p>' : ''}<span class="tag">AI translation</span></div>` : ''}
-    <div class="wes">${s.units.map((u) => entryHtml(u, u.printed, u.id, { unsure: u.unsure })).join('')}</div></div>`;
+    ${ai ? `<div class="str"><p lang="bn">${esc(ai.bn)}</p><p>${esc(ai.en)}</p>${ai.uncertain ? '<p class="warnline small">The scan was hard to read here, so this translation may be incomplete.</p>' : ''}<span class="tag">AI translation</span></div>` : en ? `<div class="str"><p lang="en">${esc(en)}</p></div>` : ''}${pts ? chips(s, pts) : ''}
+    <div class="wes">${s.units.map((u) => entryHtml(u, u.printed, u.id, { unsure: u.unsure, gram: pts && wordGrammar(pts, u.at) })).join('')}</div></div>`;
 }
 function panelClick(ev) {
   const t = ev.target, q = (s) => t.closest(s);
   if (help.click(ev)) return;
+  const le = q('[data-lesson]'); if (le) { ev.preventDefault(); const en = le.closest('[data-entry]'); openGrammar(le.dataset.lesson, en ? R.units[Number(en.dataset.entry)].s : Number(le.closest('[data-gs]')?.dataset.gs)); return; }
+  if (R.tab === 'gram' && gpanel.click(ev)) return;
   if (q('[data-asks]')) { const x = R.pg.sentences[Number(q('[data-asks]').dataset.asks)]; help.ask('', { label: x.text, text: x.text }); return; }
   if (q('[data-aud]')) { audio(q('[data-aud]').dataset.aud); return; }
   if (q('[data-goex]')) { tab('ex'); openEx(q('[data-goex]').dataset.goex); return; }
   if (q('[data-save]')) { const u = R.units[Number(q('[data-save]').dataset.save)]; if (u) saveWord(u, u.printed, R.pg.sentences[u.s].text, `${B().name}, p. ${R.page}`); return; }
   if (q('[data-fix]')) { fix(R.units[Number(q('[data-fix]').dataset.fix)]); return; }
-  const e = q('[data-entry]'); if (e) { select(Number(e.dataset.entry), false); return; }
-  const s = q('.sde'); if (s) { const x = R.pg.sentences[Number(s.closest('.sent').dataset.s)]; $$('.w.on').forEach((n) => n.classList.remove('on')); x.words.forEach((i) => $(`.w[data-w="${i}"]`)?.classList.add('on')); const f = $(`.w[data-w="${x.words[0]}"]`); if (f) { const c = $('#pscroll'), r = f.getBoundingClientRect(), k = c.getBoundingClientRect(); c.scrollTo({ top: c.scrollTop + r.top - k.top - k.height / 3, behavior: calm() ? 'auto' : 'smooth' }); } }
+  const e = q('[data-entry]'); if (e) { select(Number(e.dataset.entry), false); if (!t.closest('.we-t')) sayWord(R.units[R.sel]); return; }
+  const s = q('.sde'); if (s) { seeWords(R.pg.sentences[Number(s.closest('.sent').dataset.s)].words); }
 }
 function fix(u) {
   if (!u) return;
@@ -629,8 +681,8 @@ function options() {
   const old = $('.menu'); if (old) { old.remove(); return; }
   const m = document.createElement('div'); m.className = 'menu card'; m.innerHTML = (pack() ? `<b>${esc(R.file.name)}</b><span class="muted small">${R.pdf.numPages} pages, attached to your account</span><button data-o="clear">${icon('eraser', 15)} Clear my drawing on this page</button>` : `<b class="fname">${esc(R.file.name)}</b><span class="muted small">${mb(R.file.size)}, on this device only</span>
     <button data-o="change">${icon('library', 15)} Change this PDF</button><button data-o="all">${icon('layers', 15)} Read all pages now</button><button data-o="shift">${icon('sync', 15)} Page numbers do not match</button><button data-o="clear">${icon('eraser', 15)} Clear my drawing on this page</button><button data-o="remove">${icon('x', 15)} Remove this PDF from the device</button><div class="small muted" id="allp"></div>`)
-    + `<fieldset class="mlook"><legend>While reading</legend>${[['hide', 'Hide the menus by themselves'], ['split', 'Take long words apart'], ...(small() ? [['list', 'Open the word list when I tap a word']] : []), ['sub', 'English subtitle while reading aloud'], ['two', 'Meaning of each word while reading aloud']].map(([k, t]) => `<label><input type="checkbox" data-look="${k}" ${look[k] ? 'checked' : ''}> <span>${t}</span></label>`).join('')}</fieldset>`;
-  m.onchange = (ev) => { const k = ev.target.dataset.look; if (k) { setLook(k, ev.target.checked); if (k === 'two' || k === 'sub') drawDuo(); if (k === 'split') { hideTip(); drawPanel(); } } };
+    + `<fieldset class="mlook"><legend>While reading</legend>${[['say', 'Say a word when I tap it'], ['gram', 'Show the grammar of words and sentences'], ['hide', 'Hide the menus by themselves'], ['split', 'Take long words apart'], ...(small() ? [['list', 'Open the word list when I tap a word']] : []), ['sub', 'English subtitle while reading aloud'], ['two', 'Meaning of each word while reading aloud']].map(([k, t]) => `<label><input type="checkbox" data-look="${k}" ${look[k] ? 'checked' : ''}> <span>${t}</span></label>`).join('')}</fieldset>`;
+  m.onchange = (ev) => { const k = ev.target.dataset.look; if (k) { setLook(k, ev.target.checked); if (k === 'two' || k === 'sub') drawDuo(); if (k === 'split' || k === 'gram') { hideTip(); drawPanel(); } } };
   $('.rtabs').append(m); const off = (ev) => { if (!m.contains(ev.target) && !ev.target.closest('#pmenu')) { m.remove(); document.removeEventListener('pointerdown', off); } }; setTimeout(() => document.addEventListener('pointerdown', off));
   m.onclick = async (ev) => {
     const o = ev.target.closest('[data-o]')?.dataset.o; if (!o) return;

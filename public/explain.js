@@ -3,12 +3,27 @@ import { app, esc, icon, api, toast, speak, listen, lang, meaning } from './app.
 import { createLexicon, posLabel, formNote } from './lexicon.js';
 import { createParts } from './lexicon-parts.js';
 import { look } from './calmview.js';
+import { findGrammar, forWord } from './grammar-find.js';
+import { LESSON, TAG } from './grammar-course.js';
 import { sayEnglish, sayBengali } from './sound.js';
 
 let lex = null, forVocab = null, split = null;
 export function lexicon() { if (!lex || forVocab !== app.vocab) { lex = createLexicon(app.vocab); split = createParts(lex); forVocab = app.vocab; } return lex; }
 /** The pieces of a long word, or null. The learner can switch this off. */
 export const partsOf = (u) => (look.split && u && u.a && u.key !== 'phrase' && lexicon() ? split(u.a) : null);
+
+/** The grammar of one printed sentence. Fixed expressions are looked at word by word. */
+export const grammar = (toks, labels = []) => findGrammar(toks, lexicon().explain(toks, labels, { whole: false }), (u) => split(u.a));
+/** {German} and *the part to look at* inside an explanation. */
+export const gText = (s) => esc(s).replace(/(^|[\s({*/])-(?=[\p{L}*])/gu, '$1-\u2060').replace(/\{([^{}]*)\}/g, '<span class="gde" lang="de">$1</span>').replace(/\*([^*]+)\*/g, '<b class="gm">$1</b>');
+/** An explanation in the learner's language: Bengali where it was chosen, otherwise English. */
+export const gSay = (p) => (lang() === 'bn' && p.bn ? `<span lang="bn">${gText(p.bn)}</span>` : gText(p.en));
+/** What one word does in its sentence, the special things first. */
+export function wordGrammar(points, at, max = 3) {
+  const seen = new Set(), l = forWord(points, at).filter((p) => !seen.has(p.id) && seen.add(p.id)), top = l.filter((p) => p.rank < 3);
+  return (top.length ? top : l).slice(0, max);
+}
+const gramRow = (l) => (l && l.length ? `<div class="we-g"><dt>Grammar</dt><dd>${l.map((p) => `<span class="gp"><a class="gl" href="#/grammar?l=${p.id}" data-lesson="${p.id}" lang="de" title="${esc(LESSON.get(p.id).en)}">${esc(TAG[p.id])}</a> ${gSay(p)}</span>`).join('')}</dd></div>` : '');
 
 const ART = { der: 'der', die: 'die', das: 'das' };
 /** Colour family of a word. Always shown together with a text label, never as the only signal. */
@@ -64,7 +79,7 @@ export function mergeAI(units, words, tokens) {
  * One vocabulary entry. id links it to its word on the page.
  * The row shows what is needed while reading: word, base form with article and plural, meaning. The rest opens when the word is chosen.
  */
-export function entryHtml(u, printed, id, { unsure = false, open = false } = {}) {
+export function entryHtml(u, printed, id, { unsure = false, open = false, gram = null } = {}) {
   const a = u.a, say = printed.replace(/ … /g, ' '), listenB = `<button class="listen tiny" data-say="${esc(say)}" aria-label="Listen: ${esc(printed)}">${icon('vol')}</button>`;
   const sound = `<div><dt>Say</dt><dd>${esc(sayEnglish(say))} <span lang="bn">${esc(sayBengali(say))}</span></dd></div>`, fixB = `<button class="link" data-fix="${id}">Correct the text</button>`;
   if (!a) {
@@ -80,6 +95,7 @@ export function entryHtml(u, printed, id, { unsure = false, open = false } = {})
       <div class="we-x">${listenB}${a.pos !== 'name' && a.pos !== 'num' ? `<button class="tiny-btn" data-save="${id}" aria-label="Save ${esc(a.lemma)} to my cards" title="Save to my cards">${icon('plus', 14)}</button>` : ''}</div></div>
     <dl class="we-t">
       ${ps ? `<div class="we-ps"><dt>Parts</dt><dd>${partsHtml(ps, true)}<button type="button" class="pt pd-all" data-say="${esc(partsSay(u, ps))}" aria-label="Listen to the parts and the whole word"><span class="pt-w" lang="de">${head(a)}</span> <span class="pt-o">${esc(a.en)}</span>${icon('vol', 16)}</button>${rule(a, ps)}</dd></div>` : ''}
+      ${gramRow(gram)}
       <div><dt>Type</dt><dd>${esc(pe)} <span lang="bn">${esc(pb)}</span></dd></div>
       ${sound}
       ${n.code !== 'bn' ? `<div><dt lang="bn">বাংলা</dt><dd lang="bn">${esc(w.bn)}</dd></div>` : ''}
@@ -92,12 +108,12 @@ export function entryHtml(u, printed, id, { unsure = false, open = false } = {})
   </div>`;
 }
 /** Short text for the hover stamp. A long word first shows its pieces, then the whole. act: it can be tapped. */
-export function tipHtml(u, printed, act = false) {
+export function tipHtml(u, printed, act = false, gram = null) {
   const a = u && u.a;
   if (!a) return `<b lang="de">${esc(printed)}</b><span>no entry yet</span>`;
   const { n, en } = meant(u), pl = a.pos === 'noun' ? pluralText(a) : '';
   const ps = partsOf(u);
-  return `${ps ? partsHtml(ps, act) : ''}<b lang="de">${head(a)}</b>${pl ? `<span class="tip-pl" lang="de">Pl. ${esc(pl)}</span>` : ''}<span class="tip-m" lang="${n.code}">${esc(n.text)}</span><span>${esc(en)}</span>`;
+  return `${ps ? partsHtml(ps, act) : ''}<b lang="de">${head(a)}</b>${pl ? `<span class="tip-pl" lang="de">Pl. ${esc(pl)}</span>` : ''}<span class="tip-m" lang="${n.code}">${esc(n.text)}</span><span>${esc(en)}</span>${gram ? `<${act ? 'button type="button"' : 'span'} class="tip-g" ${act ? `data-tip="gram" data-l="${gram.id}"` : ''}><i lang="de">${esc(TAG[gram.id])}</i> ${gSay(gram)}</${act ? 'button' : 'span'}>` : ''}`;
 }
 /** Saves a word as a flashcard; a word the course already teaches is marked for study instead of being copied. */
 export async function saveWord(u, printed, sentence, from) {
@@ -121,9 +137,9 @@ document.addEventListener('click', (ev) => {
   if (!b) { if (old && ev.target.closest('.we-pop [data-save]')) { const u = old.unit; saveWord(u, old.printed, old.sentence, old.from); } return; }
   const host = b.closest('.tap'), text = host.dataset.tap, toks = text.split(/\s+/).filter(Boolean), k = Number(b.dataset.k);
   const u = lexicon().explain(toks).find((x) => x.at.includes(k)) || { at: [k], a: null, senses: [] }, printed = u.at.map((i) => toks[i]).join(' … ').replace(/[.,!?;:"“”„]+/g, '');
-  const p = document.createElement('div'); p.className = 'we-pop'; p.innerHTML = entryHtml(u, printed, 'pop', { open: true }); p.unit = u; p.printed = printed; p.sentence = text; p.from = 'Listening';
+  const p = document.createElement('div'); p.className = 'we-pop'; p.innerHTML = entryHtml(u, printed, 'pop', { open: true, gram: look.gram ? wordGrammar(grammar(toks).points, u.at) : null }); if (look.say) speak(printed.replace(/ … /g, ' ')); p.unit = u; p.printed = printed; p.sentence = text; p.from = host.dataset.from || 'Listening';
   document.body.append(p);
   const r = b.getBoundingClientRect(), w = Math.min(330, innerWidth - 20); p.style.width = `${w}px`; p.style.left = `${Math.max(10, Math.min(innerWidth - w - 10, r.left - 20)) + scrollX}px`; p.style.top = `${r.bottom + 8 + scrollY}px`;
   host.querySelectorAll('.on').forEach((x) => x.classList.remove('on')); u.at.forEach((i) => host.querySelector(`[data-k="${i}"]`)?.classList.add('on'));
 });
-void speak; void listen; void meaning;
+void listen; void meaning;

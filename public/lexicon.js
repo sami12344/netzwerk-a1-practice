@@ -286,7 +286,8 @@ export function createLexicon(vocab) {
    * Explains the words of one sentence in context.
    * tokens: ["Kreuzen", "Sie", "an."] -> units [{ at: [0, 2], a, key, senses }], in reading order.
    */
-  function explain(tokens, labels = []) {
+  /** whole: false leaves fixed expressions apart, so that every word keeps its own form (the grammar needs that). */
+  function explain(tokens, labels = [], { whole = true } = {}) {
     const core = tokens.map((t) => String(t).replace(/^[^\p{L}]+|[^\p{L}]+$/gu, ''));
     const taken = new Array(tokens.length).fill(false), units = [];
     const clauseEnd = (i) => { for (let k = i; k < tokens.length; k++) if (/[.!?;:,]["“”)]*$/.test(tokens[k])) return k; return tokens.length - 1; };
@@ -304,7 +305,7 @@ export function createLexicon(vocab) {
       units.push(all.length ? { at: [i, i + 1], ...all[0], joined: whole, senses: all.slice(1, 4) } : { at: [i, i + 1], a: null, word: whole, joined: whole, key: 'unknown', senses: [] });
     }
     // 1) fixed expressions such as "Auf Wiedersehen", "noch einmal"
-    for (let i = 0; i < core.length; i++) {
+    for (let i = 0; whole && i < core.length; i++) {
       if (taken[i]) continue;
       const c = (phrases.get(core[i].toLowerCase()) || []).filter((p) => p.words.every((w, k) => !taken[i + k] && (core[i + k] || '').toLowerCase() === w) && !p.words.slice(0, -1).some((_, k) => /[.!?,;:]$/.test(tokens[i + k])));
       const p = c.sort((a, b) => b.words.length - a.words.length)[0];
@@ -390,6 +391,9 @@ export function createLexicon(vocab) {
       if (/^ihr$/i.test(w)) { if (/informal plural/.test(x.a.en)) s += /t$/.test(next) ? 4 : -1; if (/her|their/.test(x.a.en)) s += /^[A-ZÄÖÜ]/.test(next) ? 3 : 0; if (w === 'Ihr' && !first && /your \(formal/.test(x.a.en)) s += 5; }
       if (/^(der|die|das|den|dem)$/i.test(w)) { if (p === 'art') s += /^[A-ZÄÖÜ]/.test(next) || /(e|en)$/.test(next) ? 3 : 0; if (/this, that/.test(x.a.en) && /^(ist|sind|war|macht|geht|stimmt)$/.test(next)) s += 6; }
       const near = (re, back, ahead) => core.slice(Math.max(0, i - back), i + ahead + 1).some((y, k) => k !== Math.min(i, back) && re.test(y));
+      if (/^heiße$/i.test(w) && p === 'verb' && near(/^ich$/i, 3, 1)) s += 6; // "Ich heiße Mia" is not hot
+      if (w === 'Achten' && p === 'verb' && next === 'Sie') s += 6;
+      if (w === 'Frau' && p === 'noun' && /^(die|der|eine|einer|meine|meiner|deine|deiner|seine|seiner|Ihre|Ihrer|diese|dieser|keine|junge|alte)$/i.test(prev) && !/^[A-ZÄÖÜ]/.test(next)) s += 8; // the woman, not Ms
       if (x.key === 'note') s += p === 'pron' ? 3 : 2.6;
       if (x.key === 'base') s += 2;
       if (x.key === 'form') s += 1.5;

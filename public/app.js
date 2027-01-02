@@ -497,9 +497,12 @@ function bookCard(b, plan) {
     <div class="bar" role="img" aria-label="${done} of ${all} pages finished"><i data-w="${((100 * done) / all).toFixed(1)}" style="width:0"></i></div><p class="bk-n">${done} of ${all} pages finished</p>
     <a class="btn" href="${href}">${at ? `Continue on page ${at}` : 'Open the book'}</a></article>`;
 }
+let course = null; // the list of grammar lessons, for the links on this page
+const loadGrammar = () => (course ? null : import('./grammar-course.js').then((m) => { course = m; }, () => null));
+const gramNext = () => course && course.LESSONS.find((l) => !(app.prefs.gram?.[l.id] >= 75));
 async function renderHome() {
   view.innerHTML = loading('Loading your progress…');
-  const [d, plan] = await Promise.all([ensureDash(true), import('./plan.js').then((m) => m.planCard()).catch(() => ({ html: '', wire: () => {}, pages: [], next: null })), loadCards(true).catch(() => null)]);
+  const [d, plan] = await Promise.all([ensureDash(true), import('./plan.js').then((m) => m.planCard()).catch(() => ({ html: '', wire: () => {}, pages: [], next: null })), loadCards(true).catch(() => null), loadGrammar()]);
   const goal = app.prefs.goal, today = app.today, st = streakInfo(d.days), lv = levelInfo(d.xp), nx = d.next, nxCh = nx ? chapterOf(nx.from) : null, L = lang(), wotd = wordOfDay();
   const first = (app.user.name || '').trim().split(/\s+/)[0] || 'there', hr = new Date().getHours(), greet = hr < 11 ? 'Guten Morgen' : hr < 18 ? 'Guten Tag' : 'Guten Abend';
   const week = Array.from({ length: 7 }, (_, i) => { const x = new Date(); x.setDate(x.getDate() - (6 - i)); return { n: d.days[dayKey(x)] || 0, label: x.toLocaleDateString(undefined, { weekday: 'narrow' }), today: i === 6 }; });
@@ -521,6 +524,7 @@ async function renderHome() {
       <div class="stack side">
         <div class="card"><h2 class="h-sm">Practice</h2><div class="plist">
           ${nx ? `<button data-go-next><span class="grow"><b>Test words ${nx.from}–${nx.to}</b><small>One question per word, about 5 minutes</small></span>${icon('right', 18)}</button>` : `<a href="#/test"><span class="grow"><b>Test a chapter again</b><small>You have practised every word</small></span>${icon('right', 18)}</a>`}
+          <a href="#/grammar"><span class="grow"><b>Grammar</b><small>${gramNext() ? `Next lesson: <span lang="de">${esc(gramNext().de)}</span>` : 'All lessons done. Take a mixed test.'}</small></span>${icon('right', 18)}</a>
           <a href="#/hoeren"><span class="grow"><b lang="de">Hören</b><small>Listening sets and dictation</small></span>${icon('right', 18)}</a>
           <a href="#/mistakes"><span class="grow"><b>Mistakes</b><small>What went wrong, and why</small></span>${icon('right', 18)}</a></div></div>
         ${plan.empty ? '' : weekCard}
@@ -529,7 +533,7 @@ async function renderHome() {
     <div class="section-head"><h2>12 chapters, three books</h2></div>
     <div class="chapters">${d.chapters.map((c) => {
       const range = (b) => { const own = BOOKS[b].parts.find((x) => x[0] === c.chapter); return [own[1], own[2]]; }, [ka, kz] = range('kb'), [ua, uz] = range('ub');
-      return `<section class="chap"><div class="k">${c.chapter}</div><h3 class="t" lang="de">${esc(c.title)}</h3><div class="tri">${tri('Kursbuch', 'b-kb', `#/kursbuch?p=${ka}`, pageDone('kb', ka, kz), kz - ka + 1, 'pages finished')}${tri('Übungsbuch', 'b-ub', `#/uebungsbuch?p=${ua}`, pageDone('ub', ua, uz), uz - ua + 1, 'pages finished')}${tri('Glossar', 'b-gl', `#/learn?ch=${c.chapter}`, inCh(c.chapter), c.total, 'words studied')}</div></section>`;
+      return `<section class="chap"><div class="k">${c.chapter}</div><h3 class="t" lang="de">${esc(c.title)}</h3><div class="tri">${tri('Kursbuch', 'b-kb', `#/kursbuch?p=${ka}`, pageDone('kb', ka, kz), kz - ka + 1, 'pages finished')}${tri('Übungsbuch', 'b-ub', `#/uebungsbuch?p=${ua}`, pageDone('ub', ua, uz), uz - ua + 1, 'pages finished')}${tri('Glossar', 'b-gl', `#/learn?ch=${c.chapter}`, inCh(c.chapter), c.total, 'words studied')}</div>${course ? `<p class="chap-g"><b>Grammar</b> ${course.ofChapter(c.chapter).map((l) => `<a href="#/grammar?l=${l.id}" lang="de">${esc(course.TAG[l.id])}</a>`).join('')}</p>` : ''}</section>`;
     }).join('')}</div>
 
     <div class="two" style="margin-top:44px"><div><div class="section-head" style="margin-top:0"><h2>Recent tests</h2>${d.testsCompleted ? `<span class="muted">${d.testsCompleted} finished</span>` : ''}</div>
@@ -1329,6 +1333,7 @@ async function route(opts = {}) {
     else if (path === '/test') await renderSetup(params);
     else if (path === '/library') await renderLibrary();
     else if (path === '/practice') await renderPractice();
+    else if (path === '/grammar') (await import('./grammar.js')).renderGrammar(params);
     else if (path.startsWith('/attempt/')) await renderAttempt(path.split('/')[2]);
     else if (path.startsWith('/result/')) await renderResult(path.split('/')[2]);
     else view.innerHTML = `<div class="card empty"><h2>Page not found</h2><p><a href="#/">Go home</a></p></div>`;

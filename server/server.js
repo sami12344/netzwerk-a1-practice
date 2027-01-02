@@ -186,10 +186,13 @@ export async function createApp(opts = {}) {
   }));
 
   // ---------------------------------------------------------- per-user settings (meaning language, theme, daily goal)
+  /** Results of the grammar lessons: lesson -> percent right in the last test. */
+  const cleanGram = (g) => { if (!g || typeof g !== 'object' || Array.isArray(g)) return undefined; const e = Object.entries(g).filter(([k, v]) => /^[a-z0-9]{2,16}$/.test(k) && Number.isInteger(v) && v >= 0 && v <= 100).slice(0, 60); return e.length ? Object.fromEntries(e) : undefined; };
   const cleanPrefs = (p = {}) => ({
     lang: LANG_CODES.includes(p.lang) ? p.lang : undefined,
     theme: ['system', 'light', 'dark'].includes(p.theme) ? p.theme : undefined,
     goal: [10, 20, 30, 50, 100].includes(Number(p.goal)) ? Number(p.goal) : undefined,
+    gram: cleanGram(p.gram),
   });
   app.get('/api/prefs', requireUser, wrap(async (req, res) => {
     const raw = await store.getPrefs(req.user.id);
@@ -197,7 +200,7 @@ export async function createApp(opts = {}) {
   }));
   app.put('/api/prefs', requireUser, wrap(async (req, res) => {
     const next = JSON.parse((await store.getPrefs(req.user.id)) || '{}');
-    for (const [k, v] of Object.entries(cleanPrefs(req.body))) if (v !== undefined) next[k] = v;
+    for (const [k, v] of Object.entries(cleanPrefs(req.body))) if (v !== undefined) next[k] = k === 'gram' ? Object.fromEntries(Object.entries({ ...next.gram, ...v }).slice(-60)) : v;
     await store.putPrefs(req.user.id, JSON.stringify(next), now());
     res.json(next);
   }));

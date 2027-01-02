@@ -327,6 +327,10 @@ test('settings: meaning language, theme and goal are saved per user and validate
     const bad = await a.call('PUT', '/api/prefs', { lang: 'xx', theme: 'neon', goal: 7 });
     assert.deepEqual(bad.data, { lang: 'hi', theme: 'dark', goal: 30 }, 'invalid values are ignored');
     assert.deepEqual((await b.call('GET', '/api/prefs')).data, {}, 'other learner unaffected');
+    await a.call('PUT', '/api/prefs', { gram: { akkusativ: 75, dativ: 50 } });
+    const gram = await a.call('PUT', '/api/prefs', { gram: { dativ: 100, perfekt: 101, modal: '80', '<b>': 50, zeit: -1, plural: 33.3 } });
+    assert.deepEqual(gram.data, { lang: 'hi', theme: 'dark', goal: 30, gram: { akkusativ: 75, dativ: 100 } }, 'grammar results are kept per lesson, bad values ignored');
+    for (const bad of [[], 'x', 5, null, {}]) assert.deepEqual((await a.call('PUT', '/api/prefs', { gram: bad })).data.gram, { akkusativ: 75, dativ: 100 });
     const relog = client(url); await relog.call('POST', '/api/auth/dev-login', { name: 'prefs-a' });
     assert.equal((await relog.call('GET', '/api/prefs')).data.lang, 'hi', 'follows the account to another device');
   } finally { srv.close(); }
